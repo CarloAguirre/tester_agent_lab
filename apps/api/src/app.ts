@@ -61,6 +61,35 @@ export function createApp() {
       sendJson(res, 201, task);
       return;
     }
+    if (req.method === 'PATCH') {
+      const match = /^\/api\/tasks\/([^/?]+)$/.exec(req.url ?? '');
+      if (match) {
+        const task = tasks.find((item) => item.id === match[1]);
+        if (!task) {
+          sendJson(res, 404, { error: 'Task not found' });
+          return;
+        }
+        let body: unknown;
+        try {
+          body = await readJson(req);
+        } catch {
+          sendJson(res, 400, { error: 'Invalid request body' });
+          return;
+        }
+        if (
+          typeof body !== 'object' ||
+          body === null ||
+          !('completed' in body) ||
+          typeof body.completed !== 'boolean'
+        ) {
+          sendJson(res, 400, { error: 'Invalid completed value' });
+          return;
+        }
+        task.completed = body.completed;
+        sendJson(res, 200, task);
+        return;
+      }
+    }
     sendJson(res, 404, { error: 'Not found' });
   });
 }
