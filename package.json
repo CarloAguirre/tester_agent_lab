@@ -1,0 +1,21 @@
+{
+  "name": "tester-agent-lab",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:web": "npm run build -w @test-app/contracts && npm run dev -w @test-app/web",
+    "dev:api": "npm run dev -w @test-app/api",
+    "build": "npm run build -w @test-app/contracts && npm run build -w @test-app/api && npm run build -w @test-app/web",
+    "test": "npm run build -w @test-app/contracts && npm run build -w @test-app/api && npm run test -w @test-app/api"
+  },
+  "devDependencies": {
+    "typescript": "5.6.3"
+  }
+}
