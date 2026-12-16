@@ -20,6 +20,10 @@ export const formatOperand = (value: number) => OPERAND.format(value);
 /** 1190000 → "$ 1.190.000". Sumar 0 evita mostrar "-0". */
 export const formatClp = (value: number) => `$ ${INTEGER.format(Math.round(value) + 0)}`;
 
+/** Resultado en formato chileno (RN-10): "$ 1.190.000", o "333.333,33" con decimales. */
+export const formatAmount = (value: number) =>
+  Number.isInteger(value) ? formatClp(value) : formatNumber(value);
+
 /** Número plano de RN-10: 333333.333 → "333333,33" */
 export const formatPlain = (value: number) => PLAIN.format(value);
 

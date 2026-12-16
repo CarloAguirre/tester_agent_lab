@@ -190,6 +190,105 @@ test('the history shows its empty state and hides Borrar (CU-07)', async () => {
   assert.equal(visible.some(({ name }) => name === 'Borrar'), false);
 });
 
+/** Historial guardado en la pestaña antes de abrir la página. */
+async function savedHistory(raw) {
+  const { createHistoryStore } = await web.load('/src/history/store.ts');
+  const storage = { getItem: () => raw, setItem: () => {}, removeItem: () => {} };
+  return createHistoryStore({ getStorage: () => storage, now: () => new Date(2026, 11, 16, 18, 0) });
+}
+
+const SAVED_RECORDS = [
+  {
+    id: 'c',
+    hora: '17:26',
+    tipo: 'iva',
+    operacion: '$ 2.000.000 + IVA 19%',
+    resultado: 2380000,
+    desglose: { neto: 2000000, iva: 380000, total: 2380000 },
+    voz: 'dos millones más IVA',
+  },
+  {
+    id: 'b',
+    hora: '17:20',
+    tipo: 'dto',
+    operacion: '850.000 − 15%',
+    resultado: 722500,
+    desglose: { base: 850000, porcentaje: 15, descuento: 127500, total: 722500 },
+    voz: null,
+  },
+  {
+    id: 'a',
+    hora: '09:05',
+    tipo: 'basica',
+    operacion: '1.000.000 ÷ 3',
+    resultado: 333333.33333333,
+    desglose: null,
+    voz: null,
+  },
+];
+
+const historyCountOf = (html) =>
+  textOf(html.match(/<span class="cnt">([\s\S]*?)<\/span>/)?.[1] ?? '');
+
+test('the saved history is shown on loading, with its count, chips and results (CU-07)', async () => {
+  const html = await renderApp({ history: await savedHistory(JSON.stringify(SAVED_RECORDS)) });
+  const rows = [...html.matchAll(/<li class="it">([\s\S]*?)<\/li>/g)].map(([, row]) => [
+    [...row.matchAll(/<span class="chip [^"]*">([^<]*)<\/span>/g)].map(([, chip]) => chip),
+    textOf(row.match(/<span class="num">([^<]*)<\/span>/)?.[1] ?? ''),
+    blockOf(row, 'e').text,
+    blockOf(row, 'r').text,
+  ]);
+  assert.deepEqual(rows, [
+    [['IVA', 'Voz'], '17:26', '$ 2.000.000 + IVA 19% · IVA $ 380.000', '$ 2.380.000'],
+    [['Descuento'], '17:20', '850.000 − 15%', '$ 722.500'],
+    [['Básica'], '09:05', '1.000.000 ÷ 3', '333.333,33'],
+  ]);
+  assert.equal(historyCountOf(html), '3 cálculos');
+  assert.equal(textOf(html).includes('Aún no hay cálculos'), false);
+
+  const clear = buttonsOf(html).find(({ name }) => name === 'Borrar');
+  assert.ok(clear, 'falta el botón Borrar');
+  assert.equal('hidden' in clear.attributes, false);
+
+  const single = await savedHistory(JSON.stringify(SAVED_RECORDS.slice(0, 1)));
+  assert.equal(historyCountOf(await renderApp({ history: single })), '1 cálculo');
+});
+
+test('corrupt saved data shows the empty history without breaking the screen', async () => {
+  const html = await renderApp({ history: await savedHistory('[{"tipo":') });
+  assert.ok(textOf(html).includes('Aún no hay cálculos'));
+  assert.equal(blockOf(html, 'res').text, '0');
+});
+
+test('clearing asks for confirmation with the count and the focus on Cancelar (CU-08)', async () => {
+  const { ClearConfirmation } = await web.load('/src/components/HistoryPanel.tsx');
+  const html = renderToStaticMarkup(
+    createElement(ClearConfirmation, { count: 3, onConfirm: () => {}, onCancel: () => {} }),
+  );
+  assert.match(html, /role="alertdialog"/);
+  assert.ok(
+    textOf(html).includes('¿Borrar los 3 cálculos del historial? No se puede deshacer.'),
+  );
+  assert.deepEqual(
+    buttonsOf(html).map(({ name, attributes }) => [
+      name,
+      Object.keys(attributes).some((attribute) => attribute.toLowerCase() === 'autofocus'),
+    ]),
+    [['Borrar historial', false], ['Cancelar', true]],
+  );
+});
+
+test('the toast is visible only while there is a notice', async () => {
+  const { Toast } = await web.load('/src/components/Toast.tsx');
+  const toastWith = (notice) =>
+    blockOf(renderToStaticMarkup(createElement(Toast, { notice })), 'toast');
+
+  const shown = toastWith('Copiado: $ 1.190.000');
+  assert.equal(shown.text, 'Copiado: $ 1.190.000');
+  assert.equal(shown.attributes.class, 'toast show');
+  assert.equal(toastWith(null).attributes.class, 'toast');
+});
+
 test('an IVA result shows its breakdown and the value to copy', async () => {
   const { initialState, press, settle } = await loadCalculator(web);
   const state = settle(

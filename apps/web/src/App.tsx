@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { commandForKey, type Command } from './calculator/keyboard';
 import { disconnectedPort, type CalculationPort } from './calculator/port';
 import {
+  copyValueOf,
   initialState as emptyState,
   viewOf,
   type CalculatorState,
@@ -17,19 +18,28 @@ import { IconSprite } from './components/Icon';
 import { Keypad, keyIdOf } from './components/Keypad';
 import { NotesDialog } from './components/NotesDialog';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
-import { Toast } from './components/Toast';
+import { Toast, useToast } from './components/Toast';
 import { VatActions } from './components/VatActions';
 import { VoiceExamples } from './components/VoiceExamples';
+import { copyText } from './history/clipboard';
+import { sessionHistory, type HistoryStore } from './history/store';
 
 const KEY_FLASH_MS = 120;
 
 interface AppProps {
   port?: CalculationPort;
+  history?: HistoryStore;
   initialState?: CalculatorState;
 }
 
-export default function App({ port = disconnectedPort, initialState = emptyState }: AppProps) {
-  const { state, dispatch, flashed, flash } = useCalculator(port, initialState);
+export default function App({
+  port = disconnectedPort,
+  history = sessionHistory,
+  initialState = emptyState,
+}: AppProps) {
+  const { state, dispatch, flashed, flash } = useCalculator(port, history, initialState);
+  const records = useSyncExternalStore(history.subscribe, history.list, history.list);
+  const { notice, showToast } = useToast();
   const shortcuts = useRef<HTMLDialogElement>(null);
   const notes = useRef<HTMLDialogElement>(null);
   const view = viewOf(state);
@@ -38,8 +48,16 @@ export default function App({ port = disconnectedPort, initialState = emptyState
     dispatch({ type: 'unavailable', feature });
   const openShortcuts = () => shortcuts.current?.showModal();
   const dictate = () => reportUnavailable('dictation');
-  const copy = () => reportUnavailable('copy');
   const toggleSpeech = () => reportUnavailable('speech');
+  const copy = async (text: string) => {
+    const copied = await copyText(text);
+    if (copied === null) dispatch({ type: 'copyFailed' });
+    else showToast(copied);
+  };
+  const clearHistory = () => {
+    history.clear();
+    showToast('Historial borrado');
+  };
 
   const run = (command: Command) => {
     switch (command.type) {
@@ -47,8 +65,11 @@ export default function App({ port = disconnectedPort, initialState = emptyState
         return openShortcuts();
       case 'dictate':
         return dictate();
-      case 'copy':
-        return copy();
+      case 'copy': {
+        const text = copyValueOf(state, command.format);
+        if (text !== null) void copy(text);
+        return;
+      }
       case 'toggleSpeech':
         return toggleSpeech();
       default:
@@ -91,13 +112,18 @@ export default function App({ port = disconnectedPort, initialState = emptyState
           <VatActions discountMode={view.discountMode} flashed={flashed} onAction={dispatch} />
           <Keypad flashed={flashed} onAction={dispatch} />
         </section>
-        <HistoryPanel />
+        <HistoryPanel
+          records={records}
+          onUse={(record) => dispatch({ type: 'reuse', record })}
+          onCopy={copy}
+          onClear={clearHistory}
+        />
         <VoiceExamples onDictate={dictate} />
         <p className="mk">
           Maqueta v1 para validar con Administración y Finanzas. Los montos son de ejemplo.
         </p>
       </main>
-      <Toast />
+      <Toast notice={notice} />
       <ShortcutsDialog ref={shortcuts} />
       <NotesDialog ref={notes} />
     </>

@@ -7,6 +7,7 @@ import {
   type CalculationToken,
 } from '@test-app/contracts';
 import {
+  formatAmount,
   formatClp,
   formatEntryText,
   formatNumber,
@@ -68,12 +69,20 @@ export type InputAction =
   | { type: 'clear' }
   | { type: 'undo' };
 
-/** Funciones visibles en la maqueta que implementan actividades posteriores. */
+/**
+ * Funciones visibles en la maqueta que implementan actividades posteriores.
+ * 'copy' ya está implementada; web-state.test.mjs todavía comprueba su aviso.
+ */
 export type UnavailableFeature = 'copy' | 'dictation' | 'speech';
+
+/** Cálculo terminado, listo para el historial (RN-12). */
+export type CompletedCalculation = CalculationResult & { operacion: string };
 
 export type Action =
   | InputAction
   | { type: 'settle'; request: CalculationRequest; outcome: CalculationOutcome }
+  | { type: 'reuse'; record: { resultado: number; hora: string } }
+  | { type: 'copyFailed' }
   | { type: 'unavailable'; feature: UnavailableFeature };
 
 const MAX_UNDO_STEPS = 60;
@@ -296,6 +305,16 @@ function settle(
   );
 }
 
+/** Lo que esta respuesta agrega al historial, o null si no termina un cálculo. */
+export function completedCalculation(
+  state: CalculatorState,
+  request: CalculationRequest,
+  outcome: CalculationOutcome,
+): CompletedCalculation | null {
+  if (request !== state.pending || state.intent !== 'result' || !outcome.ok) return null;
+  return { ...outcome.result, operacion: operationOf(request, outcome.result) };
+}
+
 export function reduce(state: CalculatorState, action: Action): CalculatorState {
   switch (action.type) {
     case 'digit':
@@ -322,17 +341,26 @@ export function reduce(state: CalculatorState, action: Action): CalculatorState 
       return undo(state);
     case 'settle':
       return settle(state, action.request, action.outcome);
+    case 'reuse': {
+      const { resultado, hora } = action.record;
+      return advance(
+        state,
+        { ...EMPTY, current: toEntryText(resultado) },
+        { text: `Usando ${formatAmount(resultado)} del historial de las ${hora}.`, tone: 'ok' },
+      );
+    }
+    case 'copyFailed':
+      return say(state, 'No se pudo copiar. Selecciona el número y usa Ctrl + C.');
     case 'unavailable':
-      // Con un error en el visor no hay nada que copiar (CU-06 A5).
-      return action.feature === 'copy' && state.entry.kind === 'divisionByZero'
-        ? state
-        : say(state, UNAVAILABLE[action.feature]);
+      return say(state, UNAVAILABLE[action.feature]);
   }
 }
 
 export interface BreakdownRow {
   label: string;
   amount: string;
+  /** Cifra que se copia, sin el signo del descuento. */
+  copy: string;
   highlighted: boolean;
 }
 
@@ -362,15 +390,16 @@ function formatTokens(tokens: CalculationToken[]): string {
     .trim();
 }
 
-function expressionOf(entry: Entry): string {
-  if (entry.kind !== 'result') {
-    return formatTokens(enteredTokens(entry.kind === 'typing' ? entry : entry.typing));
-  }
-  const { request, result } = entry;
-  if (result.tipo !== 'iva') return `${formatTokens(request.tokens)} =`;
+function operationOf(request: CalculationRequest, result: CalculationResult): string {
+  if (result.tipo !== 'iva') return formatTokens(request.tokens);
   return request.operacion === 'quitar_iva'
-    ? `${formatClp(result.desglose.total)} − IVA ${IVA_PERCENT}% =`
-    : `${formatClp(result.desglose.neto)} + IVA ${IVA_PERCENT}% =`;
+    ? `${formatClp(result.desglose.total)} − IVA ${IVA_PERCENT}%`
+    : `${formatClp(result.desglose.neto)} + IVA ${IVA_PERCENT}%`;
+}
+
+function expressionOf(entry: Entry): string {
+  if (entry.kind === 'result') return `${operationOf(entry.request, entry.result)} =`;
+  return formatTokens(enteredTokens(entry.kind === 'typing' ? entry : entry.typing));
 }
 
 function typedValue({ tokens, current, partial }: Typing): number {
@@ -381,11 +410,10 @@ function typedValue({ tokens, current, partial }: Typing): number {
 function breakdownOf(entry: Entry): BreakdownView | null {
   if (entry.kind !== 'result') return null;
   const { request, result } = entry;
-  const row = (label: string, value: number, highlighted = false): BreakdownRow => ({
-    label,
-    amount: `${value < 0 ? '− ' : ''}${formatClp(Math.abs(value))}`,
-    highlighted,
-  });
+  const row = (label: string, value: number, highlighted = false): BreakdownRow => {
+    const copy = formatClp(Math.abs(value));
+    return { label, amount: `${value < 0 ? '− ' : ''}${copy}`, copy, highlighted };
+  };
 
   switch (result.tipo) {
     case 'basica':
@@ -440,9 +468,15 @@ export function viewOf({ entry, message }: CalculatorState): CalculatorView {
     message,
     breakdown: breakdownOf(entry),
     discountMode: entry.kind === 'typing' && entry.discount,
-    copy: {
-      clp: Number.isInteger(value) ? formatClp(value) : formatNumber(value),
-      plain: formatPlain(value),
-    },
+    copy: { clp: formatAmount(value), plain: formatPlain(value) },
   };
+}
+
+/** Texto que copia el atajo de teclado; null si hay un error en el visor (CU-06 A5). */
+export function copyValueOf(
+  state: CalculatorState,
+  format: keyof CalculatorView['copy'],
+): string | null {
+  const { error, copy } = viewOf(state);
+  return error ? null : copy[format];
 }

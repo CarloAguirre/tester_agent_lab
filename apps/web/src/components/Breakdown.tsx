@@ -3,7 +3,7 @@ import { Icon } from './Icon';
 
 interface BreakdownProps {
   breakdown: BreakdownView;
-  onCopy: () => void;
+  onCopy: (text: string) => void;
 }
 
 export function Breakdown({ breakdown, onCopy }: BreakdownProps) {
@@ -13,11 +13,11 @@ export function Breakdown({ breakdown, onCopy }: BreakdownProps) {
         <span>{breakdown.title}</span>
         <span>Clic en una cifra para copiarla</span>
       </div>
-      {breakdown.rows.map(({ label, amount, highlighted }) => (
+      {breakdown.rows.map(({ label, amount, copy, highlighted }) => (
         <div key={label} className={highlighted ? 'desg-row tot' : 'desg-row'}>
           <span>{label}</span>
           <span className="v num">{amount}</span>
-          <button className="ic" aria-label={`Copiar ${label}`} onClick={onCopy}>
+          <button className="ic" aria-label={`Copiar ${label}`} onClick={() => onCopy(copy)}>
             <Icon name="copy" />
           </button>
         </div>
