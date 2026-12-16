@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "scenarios": [
+    {
+      "id": "arithmetic",
+      "keys": [
+        "2",
+        "+",
+        "3",
+        "Enter"
+      ]
+    },
+    {
+      "id": "iva",
+      "keys": [
+        "1",
+        "0",
+        "0",
+        "0",
+        "i"
+      ]
+    },
+    {
+      "id": "discount",
+      "keys": [
+        "1",
+        "0",
+        "0",
+        "0",
+        "Shift+D",
+        "1",
+        "5",
+        "Enter"
+      ]
+    },
+    {
+      "id": "division-error",
+      "keys": [
+        "1",
+        "/",
+        "0",
+        "Enter"
+      ]
+    },
+    {
+      "id": "shortcuts",
+      "keys": [
+        "Shift+/"
+      ]
+    }
+  ]
+}
