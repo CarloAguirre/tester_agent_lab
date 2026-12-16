@@ -10,6 +10,11 @@ export function createApp() {
       res.end(JSON.stringify(body));
       return;
     }
+    if (req.method === 'GET' && req.url === '/api/status') {
+      res.writeHead(200);
+      res.end(JSON.stringify({ service: 'agent-lab', status: 'ready' }));
+      return;
+    }
     res.writeHead(404);
     res.end(JSON.stringify({ error: 'Not found' }));
   });
