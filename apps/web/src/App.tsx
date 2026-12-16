@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { calculationApi } from './api/calculations';
 import { commandForKey, type Command } from './calculator/keyboard';
-import { disconnectedPort, type CalculationPort } from './calculator/port';
+import type { CalculationPort } from './calculator/port';
 import {
   copyValueOf,
   initialState as emptyState,
@@ -36,13 +37,19 @@ interface AppProps {
 }
 
 export default function App({
-  port = disconnectedPort,
+  port = calculationApi,
   history = sessionHistory,
   dictation = browserDictation,
   speech = browserSpeech,
   initialState = emptyState,
 }: AppProps) {
-  const { state, dispatch, flashed, flash } = useCalculator(port, history, speech, initialState);
+  const { controller, state, flashed, flash } = useCalculator({
+    port,
+    history,
+    speech,
+    initialState,
+  });
+  const { dispatch } = controller;
   const records = useSyncExternalStore(history.subscribe, history.list, history.list);
   const dictationStatus = useSyncExternalStore(
     dictation.subscribe,
@@ -74,11 +81,12 @@ export default function App({
         return openShortcuts();
       case 'dictate':
         return dictate();
-      case 'copy': {
-        const text = copyValueOf(state, command.format);
-        if (text !== null) void copy(text);
-        return;
-      }
+      case 'copy':
+        // Espera el cálculo en curso, para no copiar el valor anterior.
+        return controller.whenReady(() => {
+          const text = copyValueOf(controller.getState(), command.format);
+          if (text !== null) void copy(text);
+        });
       case 'toggleSpeech':
         return toggleSpeech();
       default:

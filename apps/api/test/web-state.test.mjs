@@ -311,15 +311,16 @@ test('a late answer does not replace what the user did afterwards', async () => 
   assert.equal(viewOf(late).display, '9');
 });
 
-test('the disconnected service reports it without a simulated result', async () => {
+test('an unavailable service keeps the input and the same request can be retried', async () => {
   const { initialState, press, settle, viewOf } = await loadCalculator(web);
-  const { disconnectedPort } = await web.load('/src/calculator/port.ts');
-  const asked = press(initialState, ...'1000', 'i');
-  const view = viewOf(settle(asked, await disconnectedPort.calculate(asked.pending)));
+  const failed = settle(press(initialState, ...'1000', 'i'), failure('servicio_no_disponible'));
+  const view = viewOf(failed);
   assert.equal(view.message.tone, 'err');
-  assert.match(view.message.text, /no está conectado/i);
+  assert.match(view.message.text, /de nuevo|otra vez|reint/i);
   assert.equal(view.display, '1.000');
   assert.equal(view.breakdown, null);
+  assert.equal(failed.pending, null);
+  assert.deepEqual(press(failed, 'i').pending, { operacion: 'agregar_iva', tokens: [1000] });
 });
 
 test('an operator shows the partial result of the service (CU-01)', async () => {
@@ -373,22 +374,6 @@ test('the copy buttons show the value in Chilean and plain format (RN-10)', asyn
 
   const decimal = settle(press(initialState, ...'1000000/3='), basica(333333.33333333));
   assert.deepEqual(viewOf(decimal).copy, { clp: '333.333,33', plain: '333333,33' });
-});
-
-test('functions of later activities report that they are not available', async () => {
-  const { initialState, press, viewOf } = await loadCalculator(web);
-  const { reduce } = await web.load('/src/calculator/state.ts');
-  const typed = press(initialState, ...'42');
-  const cases = [
-    ['copy', 'La copia aún no está disponible.'],
-    ['dictation', 'El dictado aún no está disponible.'],
-    ['speech', 'La lectura del resultado aún no está disponible.'],
-  ];
-  for (const [feature, text] of cases) {
-    const view = viewOf(reduce(typed, { type: 'unavailable', feature }));
-    assert.deepEqual(view.message, { text, tone: 'err' });
-    assert.equal(view.display, '42');
-  }
 });
 
 test('physical keys follow RN-19', async () => {

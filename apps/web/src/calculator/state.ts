@@ -74,12 +74,6 @@ export type InputAction =
   | { type: 'clear' }
   | { type: 'undo' };
 
-/**
- * Avisos de funciones pendientes. Las tres ya están implementadas y la interfaz
- * no los usa; web-state.test.mjs todavía los comprueba.
- */
-export type UnavailableFeature = 'copy' | 'dictation' | 'speech';
-
 /** Cálculo terminado, listo para el historial (RN-12). */
 export type CompletedCalculation = CalculationResult & { operacion: string };
 
@@ -88,8 +82,7 @@ export type Action =
   | DictationEvent
   | { type: 'settle'; request: CalculationRequest; outcome: CalculationOutcome }
   | { type: 'reuse'; record: { resultado: number; hora: string } }
-  | { type: 'copyFailed' }
-  | { type: 'unavailable'; feature: UnavailableFeature };
+  | { type: 'copyFailed' };
 
 const MAX_UNDO_STEPS = 60;
 
@@ -99,13 +92,7 @@ const FAILURES: Record<Exclude<CalculationFailureCode, 'division_por_cero'>, str
   entrada_invalida: 'Revisa la operación.',
   monto_cero: 'Ingresa un monto distinto de cero.',
   limite_excedido: `Máximo ${MAX_DIGITS_PER_NUMBER} dígitos por número.`,
-  servicio_no_conectado: 'El servicio de cálculo aún no está conectado.',
-};
-
-const UNAVAILABLE: Record<UnavailableFeature, string> = {
-  copy: 'La copia aún no está disponible.',
-  dictation: 'El dictado aún no está disponible.',
-  speech: 'La lectura del resultado aún no está disponible.',
+  servicio_no_disponible: 'No se pudo calcular. Revisa la conexión e inténtalo de nuevo.',
 };
 
 const NO_MESSAGE: Message = { text: '', tone: '' };
@@ -416,10 +403,7 @@ export function reduce(state: CalculatorState, action: Action): CalculatorState 
         'El dictado no está disponible en este navegador. Usa Chrome o Edge, o escribe con el teclado.',
       );
     case 'copyFailed':
-      return say(state, 'No se pudo copiar. Selecciona el número y usa Ctrl + C.');
-    case 'unavailable':
-      return say(state, UNAVAILABLE[action.feature]);
-  }
+      return say(state, 'No se pudo copiar. Selecciona el número y usa Ctrl + C.');  }
 }
 
 export interface BreakdownRow {
