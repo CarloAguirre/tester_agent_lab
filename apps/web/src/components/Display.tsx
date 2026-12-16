@@ -1,4 +1,5 @@
 import type { CalculatorView, MessageTone } from '../calculator/state';
+import type { DictationStatus } from '../voice/recognition';
 import { Icon, type IconName } from './Icon';
 
 const TONE_ICONS: Record<MessageTone, IconName | null> = {
@@ -8,24 +9,33 @@ const TONE_ICONS: Record<MessageTone, IconName | null> = {
   voz: 'mic',
 };
 
+const MIC_LABELS: Record<DictationStatus, string> = {
+  available: 'Dictar operación (tecla D)',
+  listening: 'Detener dictado',
+  unavailable: 'Dictado no disponible',
+};
+
 interface DisplayProps {
   view: CalculatorView;
+  dictation: DictationStatus;
   onDictate: () => void;
 }
 
-export function Display({ view, onDictate }: DisplayProps) {
+export function Display({ view, dictation, onDictate }: DisplayProps) {
   const { text, tone } = view.message;
   const icon = TONE_ICONS[tone];
   return (
     <div className="disp">
       <div className="disp-top">
+        {/* aria-disabled, no disabled: al presionarlo explica por qué no está disponible (CU-09 A4). */}
         <button
-          className="mic"
-          aria-label="Dictar operación (tecla D)"
+          className={dictation === 'listening' ? 'mic on' : 'mic'}
+          aria-label={MIC_LABELS[dictation]}
+          aria-disabled={dictation === 'unavailable'}
           title="Dictar operación (tecla D)"
           onClick={onDictate}
         >
-          <Icon name="mic" />
+          <Icon name={dictation === 'unavailable' ? 'micoff' : 'mic'} />
         </button>
         <div className="expr num" aria-label="Operación">
           {view.expression}

@@ -6,6 +6,9 @@ import {
   type CalculationResult,
   type CalculationToken,
 } from '@test-app/contracts';
+import type { NewHistoryRecord } from '../history/store';
+import { parsePhrase } from '../voice/parser';
+import type { DictationEvent } from '../voice/recognition';
 import {
   formatAmount,
   formatClp,
@@ -54,6 +57,8 @@ export interface CalculatorState {
   past: Entry[];
   pending: CalculationRequest | null;
   intent: Intent;
+  /** Frase que originó la solicitud pendiente, o null si no fue dictada. */
+  voz: string | null;
 }
 
 export type InputAction =
@@ -70,8 +75,8 @@ export type InputAction =
   | { type: 'undo' };
 
 /**
- * Funciones visibles en la maqueta que implementan actividades posteriores.
- * 'copy' ya está implementada; web-state.test.mjs todavía comprueba su aviso.
+ * Avisos de funciones pendientes. Las tres ya están implementadas y la interfaz
+ * no los usa; web-state.test.mjs todavía los comprueba.
  */
 export type UnavailableFeature = 'copy' | 'dictation' | 'speech';
 
@@ -80,6 +85,7 @@ export type CompletedCalculation = CalculationResult & { operacion: string };
 
 export type Action =
   | InputAction
+  | DictationEvent
   | { type: 'settle'; request: CalculationRequest; outcome: CalculationOutcome }
   | { type: 'reuse'; record: { resultado: number; hora: string } }
   | { type: 'copyFailed' }
@@ -112,6 +118,7 @@ export const initialState: CalculatorState = {
   past: [],
   pending: null,
   intent: 'result',
+  voz: null,
 };
 
 function isOperator(token: CalculationToken | undefined): token is CalculationOperator {
@@ -157,8 +164,13 @@ function advance(state: CalculatorState, entry: Entry, message = NO_MESSAGE): Ca
   };
 }
 
-function ask(state: CalculatorState, pending: CalculationRequest, intent: Intent): CalculatorState {
-  return { ...state, message: NO_MESSAGE, pending, intent };
+function ask(
+  state: CalculatorState,
+  pending: CalculationRequest,
+  intent: Intent,
+  voz: string | null = null,
+): CalculatorState {
+  return { ...state, message: NO_MESSAGE, pending, intent, voz };
 }
 
 /** Deja los tokens sin número en curso y pide su resultado parcial (CU-01). */
@@ -273,6 +285,29 @@ function undo(state: CalculatorState): CalculatorState {
   };
 }
 
+const heard = (phrase: string): Message => ({ text: `Escuché: «${phrase}»`, tone: 'voz' });
+
+/** Una frase entendida reemplaza lo que había en el visor; se puede deshacer (CU-09). */
+function hearPhrase(state: CalculatorState, phrase: string): CalculatorState {
+  const parsed = parsePhrase(phrase);
+  if (!parsed) {
+    return say(state, `No entendí «${phrase}». Prueba con «dos millones más IVA».`);
+  }
+  if (parsed.kind === 'calculation') return ask(state, parsed.request, 'result', phrase);
+  const current = toEntryText(parsed.value);
+  return current.replace(/\D/g, '').length > MAX_DIGITS_PER_NUMBER
+    ? say(state, FAILURES.limite_excedido)
+    : advance(state, { ...EMPTY, current }, heard(phrase));
+}
+
+/** Operación editable a partir de una solicitud: el último número queda en curso. */
+function typingOf(tokens: CalculationToken[]): Typing {
+  const last = tokens.at(-1);
+  return typeof last === 'number'
+    ? { ...EMPTY, tokens: tokens.slice(0, -1), current: toEntryText(last) }
+    : { ...EMPTY, tokens };
+}
+
 function settle(
   state: CalculatorState,
   request: CalculationRequest,
@@ -280,7 +315,7 @@ function settle(
 ): CalculatorState {
   // Una respuesta tardía no reemplaza lo que la persona hizo después.
   if (request !== state.pending) return state;
-  const { entry, intent } = state;
+  const { entry, intent, voz } = state;
   const settled: CalculatorState = { ...state, pending: null };
 
   if (intent === 'partial') {
@@ -292,15 +327,18 @@ function settle(
   if (outcome.ok) {
     return intent === 'discountBase'
       ? startDiscount(settled, outcome.result.resultado)
-      : advance(settled, { kind: 'result', request, result: outcome.result });
+      : advance(
+          settled,
+          { kind: 'result', request, result: outcome.result },
+          voz === null ? NO_MESSAGE : heard(voz),
+        );
   }
   const { code } = outcome.error;
   if (code !== 'division_por_cero') return say(settled, FAILURES[code]);
-  const typing = entry.kind === 'divisionByZero' ? entry.typing : entry;
-  if (typing.kind !== 'typing') return say(settled, FAILURES.entrada_invalida);
+  // Los tokens son los de la solicitud: si fue dictada, el visor aún tiene lo anterior.
   return advance(
     settled,
-    { kind: 'divisionByZero', typing },
+    { kind: 'divisionByZero', typing: typingOf(request.tokens) },
     { text: 'Revisa la operación o presiona C para empezar de nuevo.', tone: 'err' },
   );
 }
@@ -313,6 +351,16 @@ export function completedCalculation(
 ): CompletedCalculation | null {
   if (request !== state.pending || state.intent !== 'result' || !outcome.ok) return null;
   return { ...outcome.result, operacion: operationOf(request, outcome.result) };
+}
+
+/** El cálculo terminado con la frase que lo originó, si fue dictado (RN-12). */
+export function historyRecordOf(
+  state: CalculatorState,
+  request: CalculationRequest,
+  outcome: CalculationOutcome,
+): NewHistoryRecord | null {
+  const completed = completedCalculation(state, request, outcome);
+  return completed && { ...completed, voz: state.voz };
 }
 
 export function reduce(state: CalculatorState, action: Action): CalculatorState {
@@ -349,6 +397,24 @@ export function reduce(state: CalculatorState, action: Action): CalculatorState 
         { text: `Usando ${formatAmount(resultado)} del historial de las ${hora}.`, tone: 'ok' },
       );
     }
+    case 'listening':
+      return say(state, 'Escuchando… di, por ejemplo, «dos millones más IVA».', 'voz');
+    case 'partial':
+      return say(state, `Escuchando: «${action.phrase}»`, 'voz');
+    case 'phrase':
+      return hearPhrase(state, action.phrase);
+    case 'stopped':
+      // Solo retira el aviso de escucha; otro mensaje sigue vigente.
+      return state.message.text.startsWith('Escuchando')
+        ? { ...state, message: NO_MESSAGE }
+        : state;
+    case 'denied':
+      return say(state, 'Sin permiso de micrófono. Puedes seguir con el teclado.');
+    case 'unsupported':
+      return say(
+        state,
+        'El dictado no está disponible en este navegador. Usa Chrome o Edge, o escribe con el teclado.',
+      );
     case 'copyFailed':
       return say(state, 'No se pudo copiar. Selecciona el número y usa Ctrl + C.');
     case 'unavailable':

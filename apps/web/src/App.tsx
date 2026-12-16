@@ -6,7 +6,6 @@ import {
   initialState as emptyState,
   viewOf,
   type CalculatorState,
-  type UnavailableFeature,
 } from './calculator/state';
 import { useCalculator } from './calculator/useCalculator';
 import { Breakdown } from './components/Breakdown';
@@ -23,32 +22,42 @@ import { VatActions } from './components/VatActions';
 import { VoiceExamples } from './components/VoiceExamples';
 import { copyText } from './history/clipboard';
 import { sessionHistory, type HistoryStore } from './history/store';
+import { browserDictation, type Dictation } from './voice/recognition';
+import { browserSpeech, type Speech } from './voice/speech';
 
 const KEY_FLASH_MS = 120;
 
 interface AppProps {
   port?: CalculationPort;
   history?: HistoryStore;
+  dictation?: Dictation;
+  speech?: Speech;
   initialState?: CalculatorState;
 }
 
 export default function App({
   port = disconnectedPort,
   history = sessionHistory,
+  dictation = browserDictation,
+  speech = browserSpeech,
   initialState = emptyState,
 }: AppProps) {
-  const { state, dispatch, flashed, flash } = useCalculator(port, history, initialState);
+  const { state, dispatch, flashed, flash } = useCalculator(port, history, speech, initialState);
   const records = useSyncExternalStore(history.subscribe, history.list, history.list);
+  const dictationStatus = useSyncExternalStore(
+    dictation.subscribe,
+    dictation.status,
+    dictation.status,
+  );
+  const speechEnabled = useSyncExternalStore(speech.subscribe, speech.enabled, speech.enabled);
   const { notice, showToast } = useToast();
   const shortcuts = useRef<HTMLDialogElement>(null);
   const notes = useRef<HTMLDialogElement>(null);
   const view = viewOf(state);
 
-  const reportUnavailable = (feature: UnavailableFeature) =>
-    dispatch({ type: 'unavailable', feature });
   const openShortcuts = () => shortcuts.current?.showModal();
-  const dictate = () => reportUnavailable('dictation');
-  const toggleSpeech = () => reportUnavailable('speech');
+  const dictate = () => dictation.toggle(dispatch);
+  const toggleSpeech = () => showToast(speech.toggle());
   const copy = async (text: string) => {
     const copied = await copyText(text);
     if (copied === null) dispatch({ type: 'copyFailed' });
@@ -97,6 +106,7 @@ export default function App({
     <>
       <IconSprite />
       <Header
+        speechEnabled={speechEnabled}
         onToggleSpeech={toggleSpeech}
         onOpenShortcuts={openShortcuts}
         onOpenNotes={() => notes.current?.showModal()}
@@ -106,7 +116,7 @@ export default function App({
           Calcula, agrega o quita IVA <strong>y copia el resultado.</strong>
         </h1>
         <section className="card calc" aria-label="Calculadora">
-          <Display view={view} onDictate={dictate} />
+          <Display view={view} dictation={dictationStatus} onDictate={dictate} />
           <CopyBar values={view.copy} disabled={view.error} onCopy={copy} />
           {view.breakdown && <Breakdown breakdown={view.breakdown} onCopy={copy} />}
           <VatActions discountMode={view.discountMode} flashed={flashed} onAction={dispatch} />
@@ -118,7 +128,7 @@ export default function App({
           onCopy={copy}
           onClear={clearHistory}
         />
-        <VoiceExamples onDictate={dictate} />
+        <VoiceExamples onPhrase={(phrase) => dispatch({ type: 'phrase', phrase })} />
         <p className="mk">
           Maqueta v1 para validar con Administración y Finanzas. Los montos son de ejemplo.
         </p>

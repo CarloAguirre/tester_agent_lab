@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { HistoryStore } from '../history/store';
+import type { Speech } from '../voice/speech';
 import type { CalculationPort } from './port';
-import { completedCalculation, reduce, type CalculatorState } from './state';
+import { historyRecordOf, reduce, type CalculatorState } from './state';
 
 const VAT_FLASH_MS = 300;
 
-/** Conecta el estado puro con el puerto de cálculo, el historial y los destellos de los botones. */
+/** Conecta el estado puro con el cálculo, el historial, la lectura y los destellos de los botones. */
 export function useCalculator(
   port: CalculationPort,
   history: HistoryStore,
+  speech: Speech,
   initialState: CalculatorState,
 ) {
   const [state, dispatch] = useReducer(reduce, initialState);
@@ -29,16 +31,19 @@ export function useCalculator(
     let current = true;
     void port.calculate(pending).then((outcome) => {
       if (!current) return;
-      // `state` es el del render que pidió el cálculo; su intención no cambia mientras siga pendiente.
-      const completed = completedCalculation(state, pending, outcome);
-      if (completed) history.add({ ...completed, voz: null });
+      // `state` es el del render que pidió el cálculo; su intención y su frase no cambian mientras siga pendiente.
+      const record = historyRecordOf(state, pending, outcome);
+      if (record) {
+        history.add(record);
+        speech.read(record);
+      }
       dispatch({ type: 'settle', request: pending, outcome });
       if (outcome.ok && outcome.result.tipo === 'iva') flash(pending.operacion, VAT_FLASH_MS);
     });
     return () => {
       current = false;
     };
-  }, [pending, port, history, flash]);
+  }, [pending, port, history, speech, flash]);
 
   return { state, dispatch, flashed, flash };
 }

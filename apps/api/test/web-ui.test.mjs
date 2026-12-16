@@ -159,8 +159,64 @@ test('the keypad has the 4×5 keys of the mockup in order', async () => {
   ]);
 });
 
+const dictationWith = (status) => ({
+  status: () => status,
+  subscribe: () => () => {},
+  toggle: () => {},
+});
+
+test('the microphone shows whether it is available, listening or unavailable (P-05)', async () => {
+  const cases = [
+    ['available', 'Dictar operación (tecla D)', false, false, '#mic'],
+    ['listening', 'Detener dictado', true, false, '#mic'],
+    ['unavailable', 'Dictado no disponible', false, true, '#micoff'],
+  ];
+  for (const [status, name, highlighted, disabled, icon] of cases) {
+    const html = await renderApp({ dictation: dictationWith(status) });
+    const [mic] = withClass(buttonsOf(html), 'mic');
+    assert.equal(mic.name, name);
+    assert.equal(mic.classes.includes('on'), highlighted, status);
+    assert.equal(mic.attributes['aria-disabled'] === 'true', disabled, status);
+    // Debe recibir la pulsación que muestra por qué no está disponible (CU-09 A4).
+    assert.equal('disabled' in mic.attributes, false, status);
+    const content = html.match(/<button\b[^>]*class="mic[^>]*>([\s\S]*?)<\/button>/)[1];
+    assert.equal(content.match(/<use href="([^"]*)"/)?.[1], icon, status);
+  }
+});
+
+test('Leer resultado starts off and shows when it is on (CU-10)', async () => {
+  const pressedIn = (html) =>
+    buttonsOf(html).find(({ name }) => name === 'Leer resultado').attributes['aria-pressed'];
+  assert.equal(pressedIn(await renderApp()), 'false');
+
+  const speech = {
+    enabled: () => true,
+    subscribe: () => () => {},
+    toggle: () => 'Lectura del resultado desactivada',
+    read: () => {},
+  };
+  assert.equal(pressedIn(await renderApp({ speech })), 'true');
+});
+
+test('each example is a button that delivers its phrase', async () => {
+  const { VoiceExamples } = await web.load('/src/components/VoiceExamples.tsx');
+  const delivered = [];
+  const examples = VoiceExamples({ onPhrase: (phrase) => delivered.push(phrase) });
+  for (const child of examples.props.children.flat()) {
+    if (child.type === 'button') child.props.onClick();
+  }
+  assert.deepEqual(delivered, [
+    'dos millones más IVA',
+    'quince por ciento de ochenta mil',
+    '850 mil menos 15 por ciento',
+    'quitar IVA a 1.190.000',
+    '120 horas por 45 mil',
+    'un millón dividido en tres',
+  ]);
+});
+
 test('every button has an accessible name and the result and messages are announced', async () => {
-  const html = await renderApp();
+  const html = await renderApp({ dictation: dictationWith('available') });
   const buttons = buttonsOf(html);
   assert.deepEqual(
     buttons.filter(({ name }) => !name).map(({ attributes }) => attributes),

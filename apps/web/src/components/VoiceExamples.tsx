@@ -7,12 +7,12 @@ const EXAMPLES = [
   'un millón dividido en tres',
 ];
 
-export function VoiceExamples({ onDictate }: { onDictate: () => void }) {
+export function VoiceExamples({ onPhrase }: { onPhrase: (phrase: string) => void }) {
   return (
     <div className="ejs">
       <span>Frases de ejemplo para probar el dictado:</span>
       {EXAMPLES.map((phrase) => (
-        <button key={phrase} className="ej" onClick={onDictate}>
+        <button key={phrase} className="ej" onClick={() => onPhrase(phrase)}>
           {`«${phrase}»`}
         </button>
       ))}
