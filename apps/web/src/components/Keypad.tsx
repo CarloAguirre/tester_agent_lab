@@ -56,7 +56,7 @@ export function keyIdOf(action: { type: string; digit?: string; operator?: strin
 }
 
 interface KeypadProps {
-  flashed: string | null;
+  flashed: ReadonlySet<string>;
   onAction: (action: InputAction) => void;
 }
 
@@ -65,7 +65,7 @@ export function Keypad({ flashed, onAction }: KeypadProps) {
     <div className="pad">
       {KEYS.map(({ content, action, variant, label }) => {
         const id = keyIdOf(action);
-        const classes = ['k', variant, flashed === id && 'flash'].filter(Boolean).join(' ');
+        const classes = ['k', variant, flashed.has(id) && 'flash'].filter(Boolean).join(' ');
         return (
           <button
             key={id}

@@ -1,5 +1,5 @@
 import type { CalculationRequest } from '@test-app/contracts';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import type { HistoryStore } from '../history/store';
 import type { Speech } from '../voice/speech';
 import type { CalculationPort } from './port';
@@ -84,30 +84,49 @@ export function createCalculatorController({
   };
 }
 
+/**
+ * Botones destacados por un momento. Cada uno se apaga a su tiempo: al escribir
+ * rápido, una tecla no apaga la anterior.
+ */
+export function createFlashes() {
+  const listeners = new Set<() => void>();
+  let flashed: ReadonlySet<string> = new Set();
+
+  const replace = (next: ReadonlySet<string>) => {
+    flashed = next;
+    listeners.forEach((listener) => listener());
+  };
+
+  return {
+    current: () => flashed,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    flash: (id: string, duration: number) => {
+      replace(new Set([...flashed, id]));
+      setTimeout(() => replace(new Set([...flashed].filter((other) => other !== id))), duration);
+    },
+  };
+}
+
 /** Controlador de la página, con los destellos de los botones. */
 export function useCalculator(options: Omit<ControllerOptions, 'onVatResult'>) {
-  const [flashed, setFlashed] = useState<string | null>(null);
-  const flashTimer = useRef<number | undefined>(undefined);
-
-  const flash = useCallback((id: string, duration: number) => {
-    window.clearTimeout(flashTimer.current);
-    setFlashed(id);
-    flashTimer.current = window.setTimeout(() => setFlashed(null), duration);
-  }, []);
-
-  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
-
+  const [flashes] = useState(createFlashes);
   const [controller] = useState(() =>
     createCalculatorController({
       ...options,
-      onVatResult: (operacion) => flash(operacion, VAT_FLASH_MS),
+      onVatResult: (operacion) => flashes.flash(operacion, VAT_FLASH_MS),
     }),
   );
+  const flashed = useSyncExternalStore(flashes.subscribe, flashes.current, flashes.current);
   const state = useSyncExternalStore(
     controller.subscribe,
     controller.getState,
     controller.getState,
   );
 
-  return { controller, state, flashed, flash };
+  return { controller, state, flashed, flash: flashes.flash };
 }

@@ -2,7 +2,7 @@ import type { InputAction } from '../calculator/state';
 
 interface VatActionsProps {
   discountMode: boolean;
-  flashed: string | null;
+  flashed: ReadonlySet<string>;
   onAction: (action: InputAction) => void;
 }
 
@@ -10,7 +10,7 @@ export function VatActions({ discountMode, flashed, onAction }: VatActionsProps)
   return (
     <div className="iva" role="group" aria-label="Atajos de IVA y descuento">
       <button
-        className={flashed === 'agregar_iva' ? 'kiva sel' : 'kiva'}
+        className={flashed.has('agregar_iva') ? 'kiva sel' : 'kiva'}
         title="Tecla I"
         onClick={() => onAction({ type: 'addVat' })}
       >
@@ -18,7 +18,7 @@ export function VatActions({ discountMode, flashed, onAction }: VatActionsProps)
         <span>neto → total</span>
       </button>
       <button
-        className={flashed === 'quitar_iva' ? 'kiva sel' : 'kiva'}
+        className={flashed.has('quitar_iva') ? 'kiva sel' : 'kiva'}
         title="Tecla Mayús + I"
         onClick={() => onAction({ type: 'removeVat' })}
       >

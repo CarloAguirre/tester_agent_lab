@@ -140,8 +140,21 @@ function say(state: CalculatorState, text: string, tone: MessageTone = 'err'): C
   return { ...state, message: { text, tone } };
 }
 
+/** Indicación que acompaña a la entrada: en modo descuento, qué falta ingresar (CU-04). */
+function instructionOf(entry: Entry): Message {
+  if (entry.kind !== 'typing' || !entry.discount) return NO_MESSAGE;
+  const [base] = entry.tokens;
+  return typeof base === 'number'
+    ? { text: `Ingresa el % de descuento sobre ${formatClp(base)} y presiona =`, tone: '' }
+    : NO_MESSAGE;
+}
+
 /** Cambia la entrada como un paso que se puede deshacer. */
-function advance(state: CalculatorState, entry: Entry, message = NO_MESSAGE): CalculatorState {
+function advance(
+  state: CalculatorState,
+  entry: Entry,
+  message = instructionOf(entry),
+): CalculatorState {
   return {
     ...state,
     entry,
@@ -224,11 +237,7 @@ function requestVat(
 }
 
 function startDiscount(state: CalculatorState, base: number): CalculatorState {
-  return advance(
-    state,
-    { ...EMPTY, tokens: [base, '-'], discount: true },
-    { text: `Ingresa el % de descuento sobre ${formatClp(base)} y presiona =`, tone: '' },
-  );
+  return advance(state, { ...EMPTY, tokens: [base, '-'], discount: true });
 }
 
 function requestDiscount(state: CalculatorState): CalculatorState {
@@ -403,7 +412,8 @@ export function reduce(state: CalculatorState, action: Action): CalculatorState 
         'El dictado no está disponible en este navegador. Usa Chrome o Edge, o escribe con el teclado.',
       );
     case 'copyFailed':
-      return say(state, 'No se pudo copiar. Selecciona el número y usa Ctrl + C.');  }
+      return say(state, 'No se pudo copiar. Selecciona el número y usa Ctrl + C.');
+  }
 }
 
 export interface BreakdownRow {

@@ -207,6 +207,29 @@ test('discount mode asks for the percentage and shows the breakdown (CU-04)', as
   ]);
 });
 
+test('the discount instruction stays visible while the percentage is typed, as in the mockup (CU-04)', async () => {
+  const { initialState, press, settle, viewOf } = await loadCalculator(web);
+  const instruction = {
+    text: 'Ingresa el % de descuento sobre $ 850.000 y presiona =',
+    tone: '',
+  };
+  const mode = press(initialState, ...'850000', 'D');
+  for (const [keys, display] of [['1', '1'], ['12', '12'], ['12,5', '12,5']]) {
+    const view = viewOf(press(mode, ...keys));
+    assert.equal(view.display, display);
+    assert.equal(view.discountMode, true);
+    assert.deepEqual(view.message, instruction, `al escribir ${keys}`);
+  }
+
+  const corrected = viewOf(press(mode, ...'12', 'Backspace'));
+  assert.equal(corrected.display, '1');
+  assert.deepEqual(corrected.message, instruction, 'al corregir el porcentaje');
+
+  const done = settle(press(mode, ...'15='), descuento(850000, 15, 127500, 722500));
+  assert.equal(viewOf(done).message.text, '');
+  assert.equal(viewOf(press(mode, '1', 'Escape')).message.text, '');
+});
+
 test('typing the discount with − and % sends the same request (CU-04 A2)', async () => {
   const { initialState, press } = await loadCalculator(web);
   assert.deepEqual(press(initialState, ...'850000-15%=').pending, {

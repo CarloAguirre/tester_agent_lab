@@ -159,6 +159,30 @@ test('the keypad has the 4×5 keys of the mockup in order', async () => {
   ]);
 });
 
+test('each key stays highlighted for its own time when typing fast', async (t) => {
+  const { createFlashes } = await web.load('/src/calculator/useCalculator.ts');
+  const { Keypad } = await web.load('/src/components/Keypad.tsx');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const flashes = createFlashes();
+  const highlighted = () => {
+    const html = renderToStaticMarkup(
+      createElement(Keypad, { flashed: flashes.current(), onAction: () => {} }),
+    );
+    return withClass(buttonsOf(html), 'flash').map(({ name }) => name);
+  };
+
+  assert.deepEqual(highlighted(), []);
+  flashes.flash('2', 120);
+  t.mock.timers.tick(50);
+  flashes.flash('+', 120);
+  assert.deepEqual(highlighted(), ['2', 'Sumar (+)']);
+  t.mock.timers.tick(70);
+  assert.deepEqual(highlighted(), ['Sumar (+)']);
+  t.mock.timers.tick(50);
+  assert.deepEqual(highlighted(), []);
+});
+
 const dictationWith = (status) => ({
   status: () => status,
   subscribe: () => () => {},
@@ -408,6 +432,32 @@ test('the shortcuts dialog lists the keys of the mockup (CU-12)', async () => {
     ['Ver estos atajos', '?'],
   ]);
   assert.deepEqual(buttonsOf(dialog).map(({ name }) => name), ['Cerrar']);
+});
+
+test('a dialog closes with the X or a click outside, but not with a click inside (CU-12)', async () => {
+  const { DialogHeader, closeOnBackdrop } = await web.load('/src/components/ShortcutsDialog.tsx');
+  const openDialog = () => ({
+    open: true,
+    close() {
+      this.open = false;
+    },
+  });
+
+  const outside = openDialog();
+  closeOnBackdrop({ target: outside, currentTarget: outside });
+  assert.equal(outside.open, false);
+
+  const inside = openDialog();
+  closeOnBackdrop({ target: {}, currentTarget: inside });
+  assert.equal(inside.open, true);
+
+  const closed = openDialog();
+  const header = DialogHeader({ id: 'dAT', title: 'Atajos de teclado' });
+  const button = header.props.children.find(({ type }) => type === 'button');
+  button.props.onClick({
+    currentTarget: { closest: (selector) => (selector === 'dialog' ? closed : null) },
+  });
+  assert.equal(closed.open, false);
 });
 
 test('the notes dialog has the scope and sources without the unapproved proposals', async () => {
