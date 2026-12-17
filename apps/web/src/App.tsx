@@ -1,8 +1,7 @@
 import type { CalculationPort, CalculationResult } from '@test-app/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { formatPlain, formatResult } from './calculator/format';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCalculator, useFlash } from './calculator/useCalculator';
-import { useKeyboard, type CopyFormat } from './calculator/useKeyboard';
+import { useKeyboard } from './calculator/useKeyboard';
 import { copyText } from './clipboard/copy';
 import { Calculator } from './components/Calculator';
 import { Header } from './components/Header';
@@ -11,50 +10,13 @@ import { IconSprite } from './components/Icon';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Toast } from './components/Toast';
 import { VoiceExamples } from './components/VoiceExamples';
-import { saveHistory } from './history/storage';
 import { useHistory } from './history/useHistory';
 import { describeResult, speak, stopSpeaking } from './voice/speech';
 import { useDictation } from './voice/useDictation';
 
-const disconnectedPort: CalculationPort = {
-  calcular: async () => ({ ok: false, error: { codigo: 'falla_comunicacion' } }),
-};
-
-/** `useHistory` registra todo como ingresado a mano; aquí queda la frase de lo dictado. */
-const phraseByResult = new WeakMap<CalculationResult, string>();
-
-/** El historial, con la frase de cada cálculo dictado también en el almacenamiento. */
-function useHistoryWithVoice() {
+/** `port` debe ser estable: si cambia, se repite la petición pendiente. */
+export default function App({ port }: { port: CalculationPort }) {
   const history = useHistory();
-  const { add, addedId } = history;
-
-  const addResult = useCallback(
-    (result: CalculationResult, phrase: string | null) => {
-      // Copia propia: dos cálculos no comparten frase aunque el puerto repita el objeto.
-      const resultado = { ...result };
-      if (phrase !== null) phraseByResult.set(resultado, phrase);
-      add(resultado);
-    },
-    [add],
-  );
-
-  const entries = useMemo(
-    () =>
-      history.entries.map(entry => ({
-        ...entry,
-        voz: entry.voz ?? phraseByResult.get(entry.resultado) ?? null,
-      })),
-    [history.entries],
-  );
-  useEffect(() => {
-    if (addedId !== null) saveHistory(entries);
-  }, [addedId, entries]);
-
-  return { entries, addedId, add: addResult, clear: history.clear };
-}
-
-export default function App({ port = disconnectedPort }: { port?: CalculationPort }) {
-  const history = useHistoryWithVoice();
   const { add: addToHistory } = history;
   const [toast, showToast] = useFlash(1800);
 
@@ -78,7 +40,7 @@ export default function App({ port = disconnectedPort }: { port?: CalculationPor
     [addToHistory],
   );
   const { state, dispatch, flashedVat } = useCalculator(port, onResult);
-  const { value, failed } = state;
+  const { copyRequest } = state;
   const dictation = useDictation(dispatch);
   const shortcuts = useRef<HTMLDialogElement>(null);
   const openShortcuts = useCallback(() => shortcuts.current?.showModal(), []);
@@ -90,17 +52,12 @@ export default function App({ port = disconnectedPort }: { port?: CalculationPor
     },
     [dispatch, showToast],
   );
-  const copyResult = useCallback(
-    (format: CopyFormat) => {
-      if (failed) return;
-      void copy(format === 'plano' ? formatPlain(value) : formatResult(value));
-    },
-    [copy, failed, value],
-  );
+  useEffect(() => {
+    if (copyRequest) void copy(copyRequest.text);
+  }, [copy, copyRequest]);
   const flashedKey = useKeyboard({
     dispatch,
     openShortcuts,
-    copyResult,
     toggleDictation: dictation.toggle,
     toggleReading,
   });
@@ -124,7 +81,6 @@ export default function App({ port = disconnectedPort }: { port?: CalculationPor
           flashedVat={flashedVat}
           dictationStatus={dictation.status}
           onToggleDictation={dictation.toggle}
-          onCopyResult={copyResult}
           onCopy={copy}
         />
         <HistoryPanel

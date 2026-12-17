@@ -6,9 +6,9 @@ import type {
   CalculationPort,
   CalculationRequest,
 } from '@test-app/contracts';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import App from './App';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -41,6 +41,8 @@ const describeRequest = ({ comando, tokens }: CalculationRequest): string =>
 
 const ANSWERS: Readonly<Record<string, CalculationOutcome>> = {
   'evaluar 2 + 3': basic('5', '2 + 3'),
+  'evaluar 2 + 3 + 4': basic('9', '2 + 3 + 4'),
+  'agregar_iva 0': { ok: false, error: { codigo: 'monto_cero' } },
   'evaluar 5 * 4': basic('20', '5 × 4'),
   'evaluar 1.5 * 4': basic('6', '1,5 × 4'),
   'evaluar 1000000 / 3': basic('333333.33333333', '1.000.000 ÷ 3'),
@@ -83,6 +85,42 @@ function answerFor(request: CalculationRequest): CalculationOutcome {
 
 const port: CalculationPort = { calcular: async request => answerFor(request) };
 
+const COMMUNICATION_FAILURE: CalculationOutcome = {
+  ok: false,
+  error: { codigo: 'falla_comunicacion' },
+};
+
+/** Puerto que retiene cada respuesta hasta que la prueba la entrega, o entrega otra en su lugar. */
+function holdReplies() {
+  const held: Array<(outcome?: CalculationOutcome) => void> = [];
+  const heldPort: CalculationPort = {
+    calcular: request =>
+      new Promise(reply => {
+        held.push((outcome = answerFor(request)) => reply(outcome));
+      }),
+  };
+  return { heldPort, held };
+}
+
+/** Textos que llegan al portapapeles, en orden. Va después de `userEvent.setup()`, que pone el suyo. */
+function captureClipboard(): string[] {
+  const copied: string[] = [];
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      writeText: async (text: string) => {
+        copied.push(text);
+      },
+    },
+  });
+  return copied;
+}
+
+const pressCtrl = (key: string) => fireEvent.keyDown(document.body, { key, ctrlKey: true });
+
+const historyResults = () =>
+  [...document.querySelectorAll('.hist li.it .r')].map(result => result.textContent);
+
 function textOf(id: string): string | null {
   const element = document.getElementById(id);
   if (!element) throw new Error(`Falta #${id}`);
@@ -124,7 +162,11 @@ beforeAll(() => {
   window.addEventListener('keydown', closeOnEscape);
 });
 
-afterEach(cleanup);
+beforeEach(() => sessionStorage.clear());
+afterEach(() => {
+  cleanup();
+  Reflect.deleteProperty(navigator, 'clipboard');
+});
 afterAll(() => window.removeEventListener('keydown', closeOnEscape));
 
 describe('recursos de la maqueta', () => {
@@ -357,13 +399,143 @@ describe('IVA y descuento', () => {
 });
 
 describe('conexión con el cálculo', () => {
-  it('sin cálculo conectado conserva la entrada y no inventa un resultado', async () => {
+  it('si falla la comunicación conserva la entrada, descarta lo que dependía del resultado y permite reintentar', async () => {
     const user = userEvent.setup();
-    render(<App />);
-    await user.keyboard('2+3=');
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('2+3=*4');
+    held.shift()?.(COMMUNICATION_FAILURE);
     await waitFor(() => expect(message()).toBe(COMMUNICATION_ERROR));
     expect(display()).toBe('3');
     expect(expression()).toBe('2 + 3');
+    expect(historyResults()).toEqual([]);
+
+    await user.keyboard('=');
+    await waitFor(() => expect(held).toHaveLength(1));
+    held.shift()?.();
+    await showsResult('5');
+    expect(message()).toBe('');
+    expect(historyResults()).toEqual(['$ 5']);
+  });
+
+  it('retira el error de un parcial cuando el siguiente sí responde', async () => {
+    const user = userEvent.setup();
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('2+3+');
+    held.shift()?.(COMMUNICATION_FAILURE);
+    await waitFor(() => expect(message()).toBe(COMMUNICATION_ERROR));
+
+    await user.keyboard('4+');
+    await waitFor(() => expect(held).toHaveLength(1));
+    held.shift()?.();
+    await showsResult('9');
+    expect(message()).toBe('');
+  });
+
+  it('un parcial que llega después del resultado no lo reemplaza', async () => {
+    const user = userEvent.setup();
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('2+3+4=');
+    await waitFor(() => expect(held).toHaveLength(2));
+    const [replyPartial, replyResult] = held;
+
+    replyResult();
+    await showsResult('9');
+    await act(async () => replyPartial());
+    expect(display()).toBe('9');
+    expect(expression()).toBe('2 + 3 + 4 =');
+    expect(historyResults()).toEqual(['$ 9']);
+  });
+
+  it('un error de cálculo no pierde las teclas presionadas durante la espera', async () => {
+    const user = userEvent.setup();
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('0i5');
+    expect(display()).toBe('0');
+    held.shift()?.();
+    await showsResult('5');
+    expect(expression()).toBe('5');
+    expect(historyResults()).toEqual([]);
+  });
+
+  it('Deshacer presionado durante la espera revierte la división por cero', async () => {
+    const user = userEvent.setup();
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('1/0=');
+    pressCtrl('z');
+    held.shift()?.();
+    await waitFor(() => expect(message()).toBe('Se deshizo el último paso.'));
+    expect(display()).toBe('0');
+    expect(expression()).toBe('1 ÷ 0');
+    expect(button(/^Copiar /).disabled).toBe(false);
+  });
+
+  it('Ctrl + C durante la espera copia el resultado pedido, una sola vez', async () => {
+    const user = userEvent.setup();
+    const copied = captureClipboard();
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('2+3=');
+    pressCtrl('c');
+    await user.keyboard('*4=');
+
+    held.shift()?.();
+    await waitFor(() => expect(held).toHaveLength(1));
+    held.shift()?.();
+    await showsResult('20');
+    await waitFor(() => expect(copied).toEqual(['$ 5']));
+  });
+
+  it('Ctrl + C durante la espera no copia nada si el cálculo termina en error', async () => {
+    const user = userEvent.setup();
+    const copied = captureClipboard();
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('1/0=');
+    pressCtrl('c');
+    held.shift()?.();
+    await showsResult('No se puede dividir por cero.');
+
+    await user.keyboard('{Escape}7');
+    pressCtrl('c');
+    await waitFor(() => expect(copied).toEqual(['$ 7']));
+  });
+
+  it.each<[string, CalculationOutcome | undefined, string[]]>([
+    ['copia el parcial cuando llega', undefined, ['$ 5', '$ 4']],
+    ['no copia la cifra anterior si el parcial falla', COMMUNICATION_FAILURE, ['$ 4']],
+  ])('Ctrl + C tras un operador %s, sin perder lo que sigue', async (_case, outcome, expected) => {
+    const user = userEvent.setup();
+    const copied = captureClipboard();
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('2+3+');
+    pressCtrl('c');
+    await user.keyboard('4');
+    held.shift()?.(outcome);
+    await waitFor(() => expect(expression()).toBe('2 + 3 + 4'));
+    expect(display()).toBe('4');
+
+    pressCtrl('c');
+    await waitFor(() => expect(copied).toEqual(expected));
+  });
+
+  it('el botón de copiar entrega la cifra de su etiqueta aunque haya un cálculo en espera', async () => {
+    const user = userEvent.setup();
+    const copied = captureClipboard();
+    const { heldPort, held } = holdReplies();
+    render(<App port={heldPort} />);
+    await user.keyboard('2+3=');
+    await user.click(button('Copiar $ 3'));
+    await waitFor(() => expect(copied).toEqual(['$ 3']));
+
+    held.shift()?.();
+    await showsResult('5');
+    expect(copied).toEqual(['$ 3']);
   });
 
   it('no pierde las teclas presionadas mientras espera la respuesta', async () => {

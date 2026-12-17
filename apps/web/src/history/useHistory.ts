@@ -23,12 +23,8 @@ export function useHistory() {
   }, []);
 
   const add = useCallback(
-    (resultado: CalculationResult) => {
-      const entries = addEntry(latest.current.entries, {
-        resultado,
-        voz: null,
-        fecha: new Date(),
-      });
+    (resultado: CalculationResult, voz: string | null) => {
+      const entries = addEntry(latest.current.entries, { resultado, voz, fecha: new Date() });
       update({ entries, addedId: entries[0].id });
     },
     [update],

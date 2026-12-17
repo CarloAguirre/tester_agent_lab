@@ -12,12 +12,15 @@ import {
   type Operator,
 } from '@test-app/contracts';
 import type { PhraseCommand } from '../voice/parsePhrase';
-import { formatDecimal, formatPesos, formatResult } from './format';
+import { formatDecimal, formatPesos, formatPlain, formatResult } from './format';
 
 /** RN-18 */
 const MAX_UNDO_STEPS = 60;
 
 export type VatCommand = Exclude<CalculationCommand, 'evaluar'>;
+
+/** `chileno`: "$ 1.190.000". `plano`: "1190000". */
+export type CopyFormat = 'chileno' | 'plano';
 
 export type UserAction =
   | { type: 'digit'; digit: string }
@@ -30,6 +33,8 @@ export type UserAction =
   | { type: 'backspace' }
   | { type: 'clear' }
   | { type: 'undo' }
+  /** Copia la cifra del visor. Si hay un cálculo en espera, copia su resultado. */
+  | { type: 'copy'; format: CopyFormat }
   /** Lleva al visor un resultado del historial. `hora` es la de su registro: "17:26". */
   | { type: 'reuse'; valor: DecimalText; hora: string }
   /** Reemplaza la entrada por lo que pide una frase dictada. */
@@ -68,7 +73,8 @@ type Entry = {
 type PendingCalculation = {
   id: number;
   /**
-   * `parcial` solo actualiza el visor y se descarta si se sigue escribiendo.
+   * `parcial` solo actualiza el visor y se descarta si se sigue escribiendo, salvo que
+   * una copia lo espere: entonces también retiene lo que sigue.
    * `resultado` y `descuento` retienen las teclas en `queue` hasta la respuesta.
    */
   purpose: 'parcial' | 'resultado' | 'descuento';
@@ -79,8 +85,12 @@ type PendingCalculation = {
 
 export type CalculatorState = Entry & {
   message: Message | null;
+  /** Aviso de la última falla de cálculo. Si sigue visible, la próxima respuesta lo retira. */
+  calculationError: Message | null;
   calculation: PendingCalculation | null;
   queue: UserAction[];
+  /** Última copia pedida con el teclado. Cada objeto nuevo se copia una vez. */
+  copyRequest: { text: string } | null;
   past: Entry[];
   nextId: number;
 };
@@ -99,8 +109,10 @@ const EMPTY_ENTRY: Entry = {
 export const initialState: CalculatorState = {
   ...EMPTY_ENTRY,
   message: null,
+  calculationError: null,
   calculation: null,
   queue: [],
+  copyRequest: null,
   past: [],
   nextId: 1,
 };
@@ -114,8 +126,7 @@ export function reducer(state: CalculatorState, action: CalculatorAction): Calcu
   if (action.type === 'listeningEnded') {
     return state.message?.tone === 'voice' ? { ...state, message: null } : state;
   }
-  const { calculation } = state;
-  if (calculation &&calculation.purpose !== 'parcial' && action.type !== 'clear') {
+  if (action.type !== 'clear' && mustWait(state, action)) {
     return { ...state, queue: [...state.queue, action] };
   }
   switch (action.type) {
@@ -139,11 +150,18 @@ export function reducer(state: CalculatorState, action: CalculatorAction): Calcu
       return clear(state);
     case 'undo':
       return undo(state);
+    case 'copy':
+      return copy(state, action.format);
     case 'reuse':
       return reuse(state, action.valor, action.hora);
     case 'phrase':
       return enterPhrase(state, action.phrase, action.command);
   }
+}
+
+function mustWait({ calculation, queue }: CalculatorState, action: UserAction): boolean {
+  if (!calculation) return false;
+  return calculation.purpose !== 'parcial' || action.type === 'copy' || queue.length > 0;
 }
 
 // --- Entrada ---
@@ -220,6 +238,12 @@ function undo(state: CalculatorState): CalculatorState {
   };
   // Al guardar el paso, su resultado parcial pudo no haber llegado. Con un número en edición no hay.
   return previous.result || previous.failed || previous.draft ? restored : refresh(restored);
+}
+
+function copy(state: CalculatorState, format: CopyFormat): CalculatorState {
+  if (state.failed) return state;
+  const text = format === 'plano' ? formatPlain(state.value) : formatResult(state.value);
+  return { ...state, copyRequest: { text } };
 }
 
 /** La cifra queda como número en edición, con todos sus decimales aunque el visor muestre dos. */
@@ -323,17 +347,46 @@ function askDiscountRate(state: CalculatorState, base: NumberToken): CalculatorS
 
 function resolve(state: CalculatorState, { id, outcome }: ResolvedAction): CalculatorState {
   if (state.calculation?.id !== id) return state;
-  const { purpose, phrase } = state.calculation;
-  // Si falla, las teclas retenidas se descartan: contaban con un resultado que no existe.
-  const idle: CalculatorState = { ...state, calculation: null, queue: [] };
+  const settled = settle(
+    { ...state, calculation: null, queue: [] },
+    state.calculation,
+    outcome,
+  );
+  return retainedActions(state.queue, state.calculation, outcome).reduce<CalculatorState>(
+    reducer,
+    settled,
+  );
+}
+
+/**
+ * Las teclas de la espera que aún corresponde aplicar. Son todas, salvo que falle la comunicación:
+ * entonces se descarta lo que contaba con la cifra que no llegó. "2 + 3 = × 4" no debe
+ * convertirse en "2 + 3 × 4", ni copiarse la cifra anterior.
+ */
+function retainedActions(
+  queue: UserAction[],
+  { purpose }: PendingCalculation,
+  outcome: CalculationOutcome,
+): UserAction[] {
+  if (outcome.ok || outcome.error.codigo !== 'falla_comunicacion') return queue;
+  return purpose === 'parcial' ? queue.filter(action => action.type !== 'copy') : [];
+}
+
+/** Aplica la respuesta al estado, ya sin el cálculo pendiente. */
+function settle(
+  state: CalculatorState,
+  { purpose, phrase }: PendingCalculation,
+  outcome: CalculationOutcome,
+): CalculatorState {
+  const message = state.message === state.calculationError ? null : state.message;
 
   if (!outcome.ok) {
     const text = calculationErrorMessage(outcome.error);
-    if (outcome.error.codigo !== 'division_por_cero') return reject(idle, text);
-    if (purpose === 'parcial') return { ...idle, value: '0', display: '0' };
-    return reject(
-      commit(idle, {
-        ...entryOf(idle),
+    if (outcome.error.codigo !== 'division_por_cero') return failCalculation(state, text);
+    if (purpose === 'parcial') return { ...state, message, value: '0', display: '0' };
+    return failCalculation(
+      commit(state, {
+        ...entryOf(state),
         draft: null,
         display: text,
         discountMode: false,
@@ -348,26 +401,25 @@ function resolve(state: CalculatorState, { id, outcome }: ResolvedAction): Calcu
   const shown = { value: valor, display: formatDecimal(valor) };
   switch (purpose) {
     case 'parcial':
-      return { ...idle, ...shown };
+      return { ...state, ...shown, message };
     case 'descuento':
-      return state.queue.reduce<CalculatorState>(
-        reducer,
-        askDiscountRate(idle, { tipo: 'numero', origen: 'resultado', valor }),
-      );
+      return askDiscountRate(state, { tipo: 'numero', origen: 'resultado', valor });
     case 'resultado':
-      return state.queue.reduce<CalculatorState>(
-        reducer,
-        commit(
-          { ...idle, message: phrase === null ? null : heard(phrase) },
-          {
-            ...EMPTY_ENTRY,
-            ...shown,
-            expression: `${resultado.expresion} =`,
-            result: resultado,
-          },
-        ),
+      return commit(
+        { ...state, message: phrase === null ? null : heard(phrase) },
+        {
+          ...EMPTY_ENTRY,
+          ...shown,
+          expression: `${resultado.expresion} =`,
+          result: resultado,
+        },
       );
   }
+}
+
+function failCalculation(state: CalculatorState, text: string): CalculatorState {
+  const message: Message = { tone: 'error', text };
+  return { ...state, message, calculationError: message };
 }
 
 // --- Transiciones comunes ---

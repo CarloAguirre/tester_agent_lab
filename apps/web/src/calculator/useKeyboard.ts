@@ -37,16 +37,12 @@ export function actionId(action: UserAction): string {
   }
 }
 
-/** `chileno`: "$ 1.190.000". `plano`: "1190000". */
-export type CopyFormat = 'chileno' | 'plano';
-
 /** RN-17: con texto seleccionado, Ctrl + C es del navegador. */
 const hasSelectedText = (): boolean => Boolean(window.getSelection()?.toString());
 
 type Handlers = {
   dispatch: (action: UserAction) => void;
   openShortcuts: () => void;
-  copyResult: (format: CopyFormat) => void;
   toggleDictation: () => void;
   toggleReading: () => void;
 };
@@ -55,7 +51,6 @@ type Handlers = {
 export function useKeyboard({
   dispatch,
   openShortcuts,
-  copyResult,
   toggleDictation,
   toggleReading,
 }: Handlers): string | null {
@@ -74,7 +69,7 @@ export function useKeyboard({
           case 'c':
             if (!event.shiftKey && hasSelectedText()) return;
             event.preventDefault();
-            copyResult(event.shiftKey ? 'plano' : 'chileno');
+            dispatch({ type: 'copy', format: event.shiftKey ? 'plano' : 'chileno' });
             return;
         }
         return;
@@ -107,7 +102,7 @@ export function useKeyboard({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [dispatch, openShortcuts, copyResult, toggleDictation, toggleReading, flashKey]);
+  }, [dispatch, openShortcuts, toggleDictation, toggleReading, flashKey]);
 
   return flashedKey;
 }

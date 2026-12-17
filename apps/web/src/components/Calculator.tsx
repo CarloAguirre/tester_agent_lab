@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { formatPlain, formatResult } from '../calculator/format';
 import type { CalculatorState, Message, UserAction } from '../calculator/state';
-import { actionId, type CopyFormat } from '../calculator/useKeyboard';
+import { actionId } from '../calculator/useKeyboard';
 import type { DictationStatus } from '../voice/useDictation';
 import { Breakdown } from './Breakdown';
 import { Icon, type IconName } from './Icon';
@@ -70,7 +70,6 @@ type Props = {
   flashedVat: string | null;
   dictationStatus: DictationStatus;
   onToggleDictation: () => void;
-  onCopyResult: (format: CopyFormat) => void;
   onCopy: (text: string) => void;
 };
 
@@ -81,7 +80,6 @@ export function Calculator({
   flashedVat,
   dictationStatus,
   onToggleDictation,
-  onCopyResult,
   onCopy,
 }: Props) {
   const { value, result, failed, message } = state;
@@ -121,8 +119,13 @@ export function Calculator({
         </div>
       </div>
 
+      {/* Cada botón copia la cifra de su etiqueta, aunque haya un cálculo en espera. */}
       <div className="copy">
-        <button className="btn pri" disabled={failed} onClick={() => onCopyResult('chileno')}>
+        <button
+          className="btn pri"
+          disabled={failed}
+          onClick={() => onCopy(formatResult(value))}
+        >
           <Icon name="copy" />
           <span>{`Copiar ${formatResult(value)}`}</span>
         </button>
@@ -130,7 +133,7 @@ export function Calculator({
           className="btn sec"
           disabled={failed}
           title="Copiar como número plano, sin símbolo ni puntos"
-          onClick={() => onCopyResult('plano')}
+          onClick={() => onCopy(formatPlain(value))}
         >
           <span>{formatPlain(value)}</span>
           <small>plano</small>
