@@ -24,10 +24,17 @@ const ACTIONS: Record<string, CalculatorAction> = {
 interface KeyboardHandlers {
   onAction: (action: CalculatorAction) => void;
   onCopy: (format: 'clp' | 'plain') => void;
+  onToggleDictation: () => void;
+  onToggleReading: () => void;
 }
 
 /** Teclado físico (RN-19). No actúa con un diálogo abierto. */
-export function useKeyboard({ onAction, onCopy }: KeyboardHandlers) {
+export function useKeyboard({
+  onAction,
+  onCopy,
+  onToggleDictation,
+  onToggleReading,
+}: KeyboardHandlers) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
@@ -50,8 +57,16 @@ export function useKeyboard({ onAction, onCopy }: KeyboardHandlers) {
       if (key === 'Enter' && event.target instanceof Element && event.target.closest('button')) {
         return;
       }
+      // Mayús + D es Descuento. Mantener la tecla presionada no alterna de nuevo.
+      if (key === 'd' || key === 'l' || key === 'L') {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (key === 'd') onToggleDictation();
+        else onToggleReading();
+        return;
+      }
 
-      const action: CalculatorAction | undefined = /^\d$/.test(key)
+      const action:CalculatorAction | undefined = /^\d$/.test(key)
         ? { type: 'digit', digit: key }
         : ACTIONS[key];
       if (!action) return;
@@ -61,5 +76,5 @@ export function useKeyboard({ onAction, onCopy }: KeyboardHandlers) {
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onAction, onCopy]);
+  }, [onAction, onCopy, onToggleDictation, onToggleReading]);
 }

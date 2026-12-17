@@ -4,13 +4,20 @@ import { Header } from './components/Header';
 import { HistoryPanel } from './components/HistoryPanel';
 import { IconSprite } from './components/Icons';
 import { Toast, type Notice } from './components/Toast';
+import { VoiceExamples } from './components/VoiceExamples';
 import { useCalculator } from './hooks/useCalculator';
+import { useVoice } from './hooks/useVoice';
 import { copyToClipboard } from './lib/clipboard';
 import type { CalculationPort } from './services/calculationPort';
 
 export default function App({ calculationPort }: { calculationPort?: CalculationPort }) {
-  const { view, history, newEntryId, dispatch } = useCalculator(calculationPort);
+  const { view, history, newEntry, dispatch } = useCalculator(calculationPort);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const { micState, toggleDictation, reading, toggleReading } = useVoice({
+    dispatch,
+    newEntry,
+    onNotice: setNotice,
+  });
 
   const copy = useCallback(
     async (text: string) => {
@@ -37,19 +44,27 @@ export default function App({ calculationPort }: { calculationPort?: Calculation
   return (
     <>
       <IconSprite />
-      <Header />
+      <Header reading={reading} onToggleReading={toggleReading} />
       <main>
         <h1>
           Calcula, agrega o quita IVA <strong>y copia el resultado.</strong>
         </h1>
-        <Calculator view={view} dispatch={dispatch} onCopy={copy} />
+        <Calculator
+          view={view}
+          micState={micState}
+          dispatch={dispatch}
+          onCopy={copy}
+          onToggleDictation={toggleDictation}
+          onToggleReading={toggleReading}
+        />
         <HistoryPanel
           entries={history}
-          newEntryId={newEntryId}
+          newEntryId={newEntry?.id ?? null}
           onReuse={(entry) => dispatch({ type: 'reuse', entry })}
           onCopy={copy}
           onClear={clearHistory}
         />
+        <VoiceExamples onSelect={(phrase) => dispatch({ type: 'dictate', phrase })} />
         <p className="mk">
           Maqueta v1 para validar con Administración y Finanzas. Los montos son de ejemplo.
         </p>

@@ -1,7 +1,12 @@
 import logo from 'virtual:kabeli-logo';
 import { Icon } from './Icons';
 
-export function Header() {
+interface HeaderProps {
+  reading: boolean;
+  onToggleReading: () => void;
+}
+
+export function Header({ reading, onToggleReading }: HeaderProps) {
   return (
     <header>
       <img src={logo} alt="Kabeli" />
@@ -13,8 +18,9 @@ export function Header() {
         <button
           type="button"
           className="ghost"
-          aria-pressed="false"
+          aria-pressed={reading}
           title="Leer el resultado en voz alta (tecla L)"
+          onClick={onToggleReading}
         >
           <Icon name="vol" />
           <span className="lbl">Leer resultado</span>

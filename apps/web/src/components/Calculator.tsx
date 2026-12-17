@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { DisplayMessage, SessionView } from '../hooks/useCalculator';
 import { useKeyboard } from '../hooks/useKeyboard';
-import type { CalculatorAction, CalculatorView, Message } from '../state/calculator';
+import type { MicState } from '../hooks/useVoice';
+import type { CalculatorAction } from '../state/calculator';
 import { Breakdown } from './Breakdown';
 import { Icon, type IconName } from './Icons';
 import { Keypad } from './Keypad';
@@ -8,10 +10,17 @@ import { Keypad } from './Keypad';
 const KEY_FLASH_MS = 120;
 const VAT_FLASH_MS = 300;
 
-const MESSAGE_ICONS: Record<Message['tone'], IconName | null> = {
+const MESSAGE_ICONS: Record<DisplayMessage['tone'], IconName | null> = {
   info: null,
   ok: 'check',
   err: 'alert',
+  voz: 'mic',
+};
+
+const MIC_LABELS: Record<MicState, string> = {
+  idle: 'Dictar operación (tecla D)',
+  listening: 'Detener dictado',
+  unavailable: 'Dictado no disponible',
 };
 
 interface Flash {
@@ -20,12 +29,22 @@ interface Flash {
 }
 
 interface CalculatorProps {
-  view: CalculatorView;
+  view: SessionView;
+  micState: MicState;
   dispatch: (action: CalculatorAction) => void;
   onCopy: (text: string) => void;
+  onToggleDictation: () => void;
+  onToggleReading: () => void;
 }
 
-export function Calculator({ view, dispatch, onCopy }: CalculatorProps) {
+export function Calculator({
+  view,
+  micState,
+  dispatch,
+  onCopy,
+  onToggleDictation,
+  onToggleReading,
+}: CalculatorProps) {
   const { message, result, hasError, copyText, copyPlainText, discountSelected } = view;
   const [flash, setFlash] = useState<Flash | null>(null);
 
@@ -54,7 +73,12 @@ export function Calculator({ view, dispatch, onCopy }: CalculatorProps) {
     },
     [copyPlainText, copyText, hasError, onCopy],
   );
-  useKeyboard({ onAction: handleKeyAction, onCopy: handleKeyCopy });
+  useKeyboard({
+    onAction: handleKeyAction,
+    onCopy: handleKeyCopy,
+    onToggleDictation,
+    onToggleReading,
+  });
 
   const vatClass = (type: CalculatorAction['type']) =>
     flash?.action.type === type ? 'kiva sel' : 'kiva';
@@ -66,12 +90,13 @@ export function Calculator({ view, dispatch, onCopy }: CalculatorProps) {
         <div className="disp-top">
           <button
             type="button"
-            className="mic"
-            aria-disabled="false"
-            aria-label="Dictar operación (tecla D)"
+            className={micState === 'listening' ? 'mic on' : 'mic'}
+            aria-disabled={micState === 'unavailable'}
+            aria-label={MIC_LABELS[micState]}
             title="Dictar operación (tecla D)"
+            onClick={onToggleDictation}
           >
-            <Icon name="mic" />
+            <Icon name={micState === 'unavailable' ? 'micoff' : 'mic'} />
           </button>
           <div className="expr num" aria-label="Operación">
             {view.expression}
