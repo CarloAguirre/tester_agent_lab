@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { HealthResponse } from '@test-app/contracts';
+import { handleCalculate } from './calculation/handler.js';
 
 export function createApp() {
   return createServer((req, res) => {
@@ -8,6 +9,10 @@ export function createApp() {
       const body: HealthResponse = { status: 'ok' };
       res.writeHead(200);
       res.end(JSON.stringify(body));
+      return;
+    }
+    if (req.url === '/api/calculate') {
+      handleCalculate(req, res);
       return;
     }
     res.writeHead(404);
