@@ -226,7 +226,7 @@ const historyChips = () =>
     [...row.querySelectorAll('.chip')].map(chip => chip.textContent),
   );
 
-const readingButton = () => screen.getByRole('button', { name: 'Leer resultado' });
+const readingButton = () => screen.getByRole('button', { name: /^Leer resultado/ });
 
 function open() {
   const user = userEvent.setup();

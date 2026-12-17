@@ -132,6 +132,9 @@ const message = () => textOf('msg');
 const showsResult = (text: string) => waitFor(() => expect(display()).toBe(text));
 
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name });
+/** El botón del visor: las filas del historial también ofrecen "Copiar $ X". */
+const displayCopy = (name: RegExp) =>
+  within(screen.getByRole('region', { name: 'Calculadora' })).getByRole('button', { name });
 const openDialog = () => document.querySelector<HTMLDialogElement>('dialog[open]');
 
 function breakdown() {
@@ -234,6 +237,21 @@ describe('estado inicial', () => {
   });
 });
 
+describe('nombres accesibles del encabezado', () => {
+  // Bajo 600 px quedan solo los íconos: DESIGN.md pide que su nombre incluya el atajo.
+  it('incluyen el atajo y activan su acción', async () => {
+    const user = userEvent.setup();
+    render(<App port={port} />);
+    const reading = button('Leer resultado (tecla L)');
+    expect(reading.getAttribute('aria-pressed')).toBe('false');
+    await user.click(reading);
+    expect(reading.getAttribute('aria-pressed')).toBe('true');
+
+    await user.click(button('Atajos (tecla ?)'));
+    expect(openDialog()).not.toBeNull();
+  });
+});
+
 describe('operación manual', () => {
   it('calcula con los botones en pantalla', async () => {
     const user = userEvent.setup();
@@ -263,7 +281,7 @@ describe('operación manual', () => {
     await user.keyboard('1000000/3=');
     await showsResult('333.333,33');
     expect(document.getElementById('res')?.getAttribute('aria-live')).toBe('polite');
-    expect(button(/^Copiar 333/).textContent).toBe('Copiar 333.333,33');
+    expect(displayCopy(/^Copiar 333/).textContent).toBe('Copiar 333.333,33');
     expect(button(/plano$/).textContent).toBe('333333,33plano');
   });
 
@@ -347,7 +365,7 @@ describe('IVA y descuento', () => {
     await user.keyboard('1000000');
     await addVat(user);
     await showsResult('1.190.000');
-    expect(button(/^Copiar \$/).textContent).toBe('Copiar $ 1.190.000');
+    expect(displayCopy(/^Copiar \$/).textContent).toBe('Copiar $ 1.190.000');
     expect(screen.getByText('Agregaste IVA a un monto neto')).toBeTruthy();
     expect(breakdown()).toEqual({
       rows: [

@@ -81,6 +81,8 @@ const latestRowCopy = () => {
   if (!row) throw new Error('El historial no tiene filas');
   return within(row).getByRole('button', { name: /copiar/i });
 };
+/** Nombre accesible del botón de copiar de la última fila. */
+const latestRowCopyName = () => latestRowCopy().getAttribute('aria-label');
 
 /** Devuelve `false` si la app reemplazó la acción del navegador. */
 const pressCtrlC = () => fireEvent.keyDown(document.body, { key: 'c', ctrlKey: true });
@@ -158,6 +160,7 @@ describe('copiar otras cifras', () => {
   ])('tras %s, la fila del historial copia la cifra que muestra', async (keys, result, expected) => {
     const user = await openWith(keys, result);
     await user.keyboard('{Escape}');
+    expect(latestRowCopyName()).toBe(`Copiar ${expected}`);
     await user.click(latestRowCopy());
     await showsToast(`Copiado: ${expected}`);
     expect(copied).toEqual([expected]);

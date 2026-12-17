@@ -129,10 +129,9 @@ function HistoryRow({ entry, isNew, onReuse, onCopy }: RowProps) {
         >
           Usar
         </button>
-        {/* Nombre distinto al del botón principal, que ya se llama "Copiar $ X". */}
         <button
           className="ic"
-          aria-label={`Historial: copiar ${amount}`}
+          aria-label={`Copiar ${amount}`}
           onClick={() => onCopy(amount)}
         >
           <Icon name="copy" />

@@ -17,7 +17,7 @@ export const Header = ({ reading, onToggleReading, onOpenShortcuts }: Props) => 
     <div className="hdr-r">
       <button
         className="ghost"
-        aria-label="Leer resultado"
+        aria-label="Leer resultado (tecla L)"
         aria-pressed={reading}
         title="Leer el resultado en voz alta (tecla L)"
         onClick={onToggleReading}
@@ -28,7 +28,7 @@ export const Header = ({ reading, onToggleReading, onOpenShortcuts }: Props) => 
       </button>
       <button
         className="ghost"
-        aria-label="Atajos"
+        aria-label="Atajos (tecla ?)"
         title="Atajos de teclado (tecla ?)"
         onClick={onOpenShortcuts}
       >
