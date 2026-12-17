@@ -1,8 +1,10 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Calculator } from './components/Calculator';
 import { Header } from './components/Header';
 import { HistoryPanel } from './components/HistoryPanel';
 import { IconSprite } from './components/Icons';
+import { NotesDialog } from './components/NotesDialog';
+import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Toast, type Notice } from './components/Toast';
 import { VoiceExamples } from './components/VoiceExamples';
 import { useCalculator } from './hooks/useCalculator';
@@ -11,8 +13,9 @@ import { copyToClipboard } from './lib/clipboard';
 import type { CalculationPort } from './services/calculationPort';
 
 export default function App({ calculationPort }: { calculationPort?: CalculationPort }) {
-  const { view, history, newEntry, dispatch } = useCalculator(calculationPort);
+  const { view, history, newEntry, copyRequest, dispatch } = useCalculator(calculationPort);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [dialog, setDialog] = useState<'shortcuts' | 'notes' | null>(null);
   const { micState, toggleDictation, reading, toggleReading } = useVoice({
     dispatch,
     newEntry,
@@ -36,6 +39,13 @@ export default function App({ calculationPort }: { calculationPort?: Calculation
     [dispatch],
   );
 
+  useEffect(() => {
+    if (copyRequest) void copy(copyRequest.text);
+  }, [copyRequest, copy]);
+
+  const showShortcuts = useCallback(() => setDialog('shortcuts'), []);
+  const closeDialog = () => setDialog(null);
+
   const clearHistory = () => {
     dispatch({ type: 'clear-history' });
     setNotice({ text: 'Historial borrado' });
@@ -44,7 +54,12 @@ export default function App({ calculationPort }: { calculationPort?: Calculation
   return (
     <>
       <IconSprite />
-      <Header reading={reading} onToggleReading={toggleReading} />
+      <Header
+        reading={reading}
+        onToggleReading={toggleReading}
+        onShowShortcuts={showShortcuts}
+        onShowNotes={() => setDialog('notes')}
+      />
       <main>
         <h1>
           Calcula, agrega o quita IVA <strong>y copia el resultado.</strong>
@@ -56,6 +71,7 @@ export default function App({ calculationPort }: { calculationPort?: Calculation
           onCopy={copy}
           onToggleDictation={toggleDictation}
           onToggleReading={toggleReading}
+          onShowShortcuts={showShortcuts}
         />
         <HistoryPanel
           entries={history}
@@ -70,6 +86,8 @@ export default function App({ calculationPort }: { calculationPort?: Calculation
         </p>
       </main>
       <Toast notice={notice} />
+      {dialog === 'shortcuts' && <ShortcutsDialog onClose={closeDialog} />}
+      {dialog === 'notes' && <NotesDialog onClose={closeDialog} />}
     </>
   );
 }

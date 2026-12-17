@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { initialState, selectView, transition, type CalculatorAction } from './calculator';
+import type { CalculationResponse } from '@test-app/contracts';
+import {
+  initialState,
+  selectView,
+  transition,
+  type CalculatorAction,
+  type CalculatorState,
+} from './calculator';
 
 const CONTROLS: Record<string, CalculatorAction> = {
   ',': { type: 'decimal' },
@@ -12,14 +19,17 @@ const CONTROLS: Record<string, CalculatorAction> = {
   C: { type: 'clear' },
   undo: { type: 'undo' },
   discount: { type: 'discount' },
+  '=': { type: 'equals' },
 };
 
-/** Aplica las pulsaciones desde el estado inicial y devuelve lo que ve la persona. */
-function press(...keys: string[]) {
-  const state = keys.reduce(
+const pressFrom = (state: CalculatorState, ...keys: string[]) =>
+  keys.reduce(
     (current, key) => transition(current, CONTROLS[key] ?? { type: 'digit', digit: key }),
-    initialState,
+    state,
   );
+
+/** Lo que ve la persona. */
+function seen(state: CalculatorState) {
   const view = selectView(state);
   return {
     display: view.display,
@@ -28,6 +38,17 @@ function press(...keys: string[]) {
     message: view.message?.text ?? '',
   };
 }
+
+/** Aplica las pulsaciones desde el estado inicial y devuelve lo que ve la persona. */
+const press = (...keys: string[]) => seen(pressFrom(initialState, ...keys));
+
+/** Entrega la respuesta del cálculo en curso; null si el motor no respondió. */
+function settle(state: CalculatorState, response: CalculationResponse | null) {
+  if (!state.pending) throw new Error('No hay un cálculo en curso');
+  return transition(state, { type: 'settled', pending: state.pending, response });
+}
+
+const DIVISION_BY_ZERO: CalculationResponse = { ok: false, error: { code: 'DIVISION_BY_ZERO' } };
 
 describe('ingreso de números', () => {
   it.each([
@@ -103,6 +124,52 @@ describe('operadores y porcentaje', () => {
 
   it('pide el monto antes de Descuento', () => {
     expect(press('discount').message).toBe('Ingresa el monto y luego Descuento.');
+  });
+});
+
+describe('lo tecleado mientras se calcula', () => {
+  // Sin resultado, aplicar esas teclas cambiaría la operación que se debe reintentar.
+  it.each([
+    ['otra operación', [...'*4=']],
+    ['un dígito', ['4']],
+    ['deshacer', ['undo']],
+  ])('si el motor no responde, %s no altera la operación', (_case, keys) => {
+    const failed = settle(pressFrom(initialState, ...'2+3=', ...keys), null);
+    expect(seen(failed)).toMatchObject({
+      display: '3',
+      expression: '2 + 3',
+      message: expect.stringMatching(/no está disponible/i),
+    });
+    expect(failed.pending).toBeNull();
+    expect(pressFrom(failed, '=').pending?.request).toEqual({
+      operation: 'evaluate',
+      tokens: [2, '+', 3],
+    });
+  });
+
+  it('tras dividir por cero, un número reemplaza al divisor', () => {
+    const state = settle(pressFrom(initialState, ...'1/0=5'), DIVISION_BY_ZERO);
+    expect(seen(state)).toMatchObject({ display: '5', expression: '1 ÷ 5' });
+    expect(selectView(state).hasError).toBe(false);
+  });
+});
+
+describe('corregir una división por cero', () => {
+  const divided = () => settle(pressFrom(initialState, ...'1/0='), DIVISION_BY_ZERO);
+
+  it('un operador descarta el divisor, como en la maqueta', () => {
+    const state = pressFrom(divided(), '*');
+    expect(seen(state)).toMatchObject({ display: '1', expression: '1 ×' });
+    expect(selectView(state).hasError).toBe(false);
+  });
+
+  it('% no la corrige', () => {
+    const state = pressFrom(divided(), '%');
+    expect(seen(state)).toMatchObject({
+      display: 'No se puede dividir por cero.',
+      message: 'Ingresa el porcentaje antes de %.',
+    });
+    expect(selectView(state).hasError).toBe(true);
   });
 });
 

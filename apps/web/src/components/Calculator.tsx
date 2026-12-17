@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { DisplayMessage, SessionView } from '../hooks/useCalculator';
 import { useKeyboard } from '../hooks/useKeyboard';
 import type { MicState } from '../hooks/useVoice';
-import type { CalculatorAction } from '../state/calculator';
+import type { CalculatorAction, CalculatorView, Message } from '../state/calculator';
 import { Breakdown } from './Breakdown';
 import { Icon, type IconName } from './Icons';
 import { Keypad } from './Keypad';
@@ -10,7 +9,7 @@ import { Keypad } from './Keypad';
 const KEY_FLASH_MS = 120;
 const VAT_FLASH_MS = 300;
 
-const MESSAGE_ICONS: Record<DisplayMessage['tone'], IconName | null> = {
+const MESSAGE_ICONS: Record<Message['tone'], IconName | null> = {
   info: null,
   ok: 'check',
   err: 'alert',
@@ -29,12 +28,14 @@ interface Flash {
 }
 
 interface CalculatorProps {
-  view: SessionView;
+  view: CalculatorView;
   micState: MicState;
   dispatch: (action: CalculatorAction) => void;
+  /** Copia una cifra del desglose. La del visor se pide con la acción `copy`. */
   onCopy: (text: string) => void;
   onToggleDictation: () => void;
   onToggleReading: () => void;
+  onShowShortcuts: () => void;
 }
 
 export function Calculator({
@@ -44,6 +45,7 @@ export function Calculator({
   onCopy,
   onToggleDictation,
   onToggleReading,
+  onShowShortcuts,
 }: CalculatorProps) {
   const { message, result, hasError, copyText, copyPlainText, discountSelected } = view;
   const [flash, setFlash] = useState<Flash | null>(null);
@@ -67,17 +69,17 @@ export function Calculator({
     },
     [dispatch],
   );
-  const handleKeyCopy = useCallback(
-    (format: 'clp' | 'plain') => {
-      if (!hasError) onCopy(format === 'plain' ? copyPlainText : copyText);
-    },
-    [copyPlainText, copyText, hasError, onCopy],
+  // Pasa por la máquina de estados: durante un cálculo, la copia espera su turno.
+  const copyDisplay = useCallback(
+    (format: 'clp' | 'plain') => dispatch({ type: 'copy', format }),
+    [dispatch],
   );
   useKeyboard({
     onAction: handleKeyAction,
-    onCopy: handleKeyCopy,
+    onCopy: copyDisplay,
     onToggleDictation,
     onToggleReading,
+    onShowShortcuts,
   });
 
   const vatClass = (type: CalculatorAction['type']) =>
@@ -119,7 +121,7 @@ export function Calculator({
           type="button"
           className="btn pri"
           disabled={hasError}
-          onClick={() => onCopy(copyText)}
+          onClick={() => copyDisplay('clp')}
         >
           <Icon name="copy" />
           <span>Copiar {copyText}</span>
@@ -129,7 +131,7 @@ export function Calculator({
           className="btn sec"
           title="Copiar como número plano, sin símbolo ni puntos"
           disabled={hasError}
-          onClick={() => onCopy(copyPlainText)}
+          onClick={() => copyDisplay('plain')}
         >
           <span>{copyPlainText}</span>
           <small>plano</small>

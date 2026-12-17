@@ -26,6 +26,7 @@ interface KeyboardHandlers {
   onCopy: (format: 'clp' | 'plain') => void;
   onToggleDictation: () => void;
   onToggleReading: () => void;
+  onShowShortcuts: () => void;
 }
 
 /** Teclado físico (RN-19). No actúa con un diálogo abierto. */
@@ -34,6 +35,7 @@ export function useKeyboard({
   onCopy,
   onToggleDictation,
   onToggleReading,
+  onShowShortcuts,
 }: KeyboardHandlers) {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -66,7 +68,13 @@ export function useKeyboard({
         return;
       }
 
-      const action:CalculatorAction | undefined = /^\d$/.test(key)
+      if (key === '?') {
+        event.preventDefault();
+        onShowShortcuts();
+        return;
+      }
+
+      const action: CalculatorAction | undefined = /^\d$/.test(key)
         ? { type: 'digit', digit: key }
         : ACTIONS[key];
       if (!action) return;
@@ -76,5 +84,5 @@ export function useKeyboard({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [onAction, onCopy, onToggleDictation, onToggleReading]);
+  }, [onAction, onCopy, onToggleDictation, onToggleReading, onShowShortcuts]);
 }

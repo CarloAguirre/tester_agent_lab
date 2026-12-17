@@ -9,6 +9,8 @@ import type {
   Operator,
 } from '@test-app/contracts';
 import { formatCLP, formatNumber, formatPlain } from '../lib/format';
+import { interpretPhrase } from '../voice/parser';
+import type { HistoryEntry } from './history';
 
 const MAX_DIGITS = 15;
 const MAX_UNDO_STEPS = 60;
@@ -19,7 +21,7 @@ const OPERATOR_SYMBOLS: Record<Operator, string> = { '+': '+', '-': '−', '*': 
 
 export interface Message {
   text: string;
-  tone: 'info' | 'ok' | 'err';
+  tone: 'info' | 'ok' | 'err' | 'voz';
 }
 
 /** Lo que deshacer restaura. */
@@ -38,11 +40,16 @@ interface Draft {
 export interface PendingCalculation {
   intent: 'preview' | 'commit' | 'discount';
   request: CalculationRequest;
+  /** Frase que pidió el cálculo, si fue dictado. */
+  phrase?: string;
 }
 
 type UserAction =
   | { type: 'digit'; digit: string }
   | { type: 'operator'; operator: Operator }
+  | { type: 'reuse'; entry: HistoryEntry }
+  | { type: 'dictate'; phrase: string }
+  | { type: 'copy'; format: 'clp' | 'plain' }
   | {
       type:
         | 'decimal'
@@ -58,7 +65,7 @@ type UserAction =
 
 export type CalculatorAction =
   | UserAction
-  | { type: 'notify'; message: Message }
+  | { type: 'notify'; message: Message | null }
   /** `response` es null si el motor no está disponible. */
   | { type: 'settled'; pending: PendingCalculation; response: CalculationResponse | null };
 
@@ -67,8 +74,12 @@ export interface CalculatorState {
   past: Draft[];
   message: Message | null;
   pending: PendingCalculation | null;
-  /** Pulsaciones recibidas mientras se confirma un cálculo; se aplican en orden al terminar. */
+  /** Acciones recibidas mientras se confirma un cálculo; se aplican en orden al terminar. */
   queue: UserAction[];
+  /** Petición que el motor no respondió. Se puede repetir mientras no cambie el borrador. */
+  failed: PendingCalculation | null;
+  /** Última copia pedida. Cada pedido es un objeto nuevo. */
+  copyRequest: { text: string } | null;
 }
 
 const EMPTY_DRAFT: Draft = {
@@ -86,11 +97,19 @@ export const initialState: CalculatorState = {
   message: null,
   pending: null,
   queue: [],
+  failed: null,
+  copyRequest: null,
 };
 
-const UNAVAILABLE = 'El cálculo no está disponible en este momento.';
+/** Controles que piden un cálculo, con el nombre que ve la persona. */
+const CONTROL_LABELS = {
+  equals: '=',
+  'add-vat': '+ IVA',
+  'remove-vat': '− IVA',
+  discount: 'Descuento',
+};
 
-// Los códigos sin texto son errores de integración.
+// Los códigos sin texto son errores de integración: se tratan como un motor no disponible.
 const ERROR_TEXTS: Partial<Record<CalculationError['code'], string>> = {
   DIVISION_BY_ZERO: 'No se puede dividir por cero.',
   ZERO_AMOUNT: 'Ingresa un monto distinto de cero.',
@@ -140,11 +159,13 @@ function push(
   message: Message | null = state.message,
 ): CalculatorState {
   return {
+    ...state,
     draft,
     past: [...state.past, state.draft].slice(-MAX_UNDO_STEPS),
     message,
     pending: previewFor(draft),
     queue: [],
+    failed: null,
   };
 }
 
@@ -169,7 +190,9 @@ function typeNumber(state: CalculatorState, key: string): CalculatorState {
 }
 
 function typeOperator(state: CalculatorState, operator: Operator): CalculatorState {
-  const tokens = amountTokens(state.draft);
+  const { draft } = state;
+  // Tras dividir por cero se descarta el divisor: si no, la operación seguiría sin corregir.
+  const tokens = draft.divisionByZero ? draft.tokens : amountTokens(draft);
   if (tokens.length === 0) return reject(state, 'Primero ingresa un número.');
   const operands = trailingOperator(tokens) ? tokens.slice(0, -1) : tokens;
   return push(state, { ...EMPTY_DRAFT, tokens: [...operands, operator] });
@@ -178,7 +201,9 @@ function typeOperator(state: CalculatorState, operator: Operator): CalculatorSta
 function typePercent(state: CalculatorState): CalculatorState {
   const { draft } = state;
   if (draft.result) return reject(state, 'Elige una operación antes de %.');
-  if (draft.entry === '') return reject(state, 'Ingresa el porcentaje antes de %.');
+  if (draft.entry === '' || draft.divisionByZero) {
+    return reject(state, 'Ingresa el porcentaje antes de %.');
+  }
   return push(state, { ...EMPTY_DRAFT, tokens: [...allTokens(draft), '%'] });
 }
 
@@ -210,12 +235,28 @@ function undo(state: CalculatorState): CalculatorState {
   const draft = state.past.at(-1);
   if (!draft) return say(state, 'No hay nada que deshacer.', 'info');
   return {
+    ...state,
     draft,
     past: state.past.slice(0, -1),
     message: { text: 'Se deshizo el último paso.', tone: 'ok' },
     pending: previewFor(draft),
     queue: [],
+    failed: null,
   };
+}
+
+/** El resultado entra como un número recién tecleado. */
+const reuse = (state: CalculatorState, { result, time }: HistoryEntry): CalculatorState =>
+  push(
+    state,
+    { ...EMPTY_DRAFT, entry: formatPlain(result.value) },
+    { text: `Usando $ ${formatNumber(result.value)} del historial de las ${time}.`, tone: 'ok' },
+  );
+
+function copy(state: CalculatorState, format: 'clp' | 'plain'): CalculatorState {
+  const { hasError, copyText, copyPlainText } = selectView(state);
+  if (hasError) return state;
+  return { ...state, copyRequest: { text: format === 'plain' ? copyPlainText : copyText } };
 }
 
 const request = (
@@ -272,17 +313,69 @@ function vat(state: CalculatorState, operation: 'add-vat' | 'remove-vat'): Calcu
   return request(state, 'commit', { operation, tokens });
 }
 
+// ---------- dictado ----------
+
+const heard = (phrase: string): Message => ({ text: `Escuché: «${phrase}»`, tone: 'voz' });
+
+/** Deja la frase como si se hubiera tecleado, en un solo paso de deshacer, y pide calcularla. */
+function dictate(state: CalculatorState, phrase: string): CalculatorState {
+  const interpretation = interpretPhrase(phrase);
+  if (interpretation.kind === 'unrecognized') {
+    return reject(state, `No entendí «${phrase}». Prueba con «dos millones más IVA».`);
+  }
+  if (interpretation.kind === 'number') {
+    const entry = formatPlain(interpretation.value, VALUE_DECIMALS);
+    return entry.replace(/\D/g, '').length > MAX_DIGITS
+      ? reject(state, `Máximo ${MAX_DIGITS} dígitos por número.`)
+      : push(state, { ...EMPTY_DRAFT, entry }, heard(phrase));
+  }
+
+  const { request: calculation } = interpretation;
+  const tokens: CalculationToken[] =
+    calculation.operation === 'discount'
+      ? [...calculation.tokens, '-', calculation.percent, '%']
+      : calculation.tokens;
+  const last = tokens.at(-1);
+  const draft =
+    typeof last === 'number'
+      ? { ...EMPTY_DRAFT, tokens: tokens.slice(0, -1), entry: formatPlain(last, VALUE_DECIMALS) }
+      : { ...EMPTY_DRAFT, tokens };
+  return {
+    ...push(state, draft, heard(phrase)),
+    pending: { intent: 'commit', request: calculation, phrase },
+  };
+}
+
+// ---------- respuesta del motor ----------
+
+/** Control que vuelve a pedir el cálculo. La vista previa no tiene uno propio. */
+function controlOf({ intent, request: { operation } }: PendingCalculation) {
+  if (intent === 'preview') return null;
+  if (intent === 'discount') return 'discount';
+  return operation === 'add-vat' || operation === 'remove-vat' ? operation : 'equals';
+}
+
+function fail(state: CalculatorState, failed: PendingCalculation): CalculatorState {
+  const control = controlOf(failed);
+  const retry = control
+    ? `Presiona ${CONTROL_LABELS[control]} para reintentar.`
+    : 'Sigue con la operación para reintentar.';
+  return { ...reject(state, `El cálculo no está disponible. ${retry}`), failed };
+}
+
 function applyResponse(
   state: CalculatorState,
-  { intent, request: { operation } }: PendingCalculation,
+  pending: PendingCalculation,
   response: CalculationResponse | null,
 ): CalculatorState {
-  if (!response) return reject(state, UNAVAILABLE);
+  const { intent, phrase } = pending;
+  const { operation } = pending.request;
+  if (!response) return fail(state, pending);
   if (response.ok) {
     const { result } = response;
     if (intent === 'preview') return { ...state, draft: { ...state.draft, partial: result.value } };
     if (intent === 'discount') return startDiscount(state, result.value);
-    return push(state, { ...EMPTY_DRAFT, result }, null);
+    return push(state, { ...EMPTY_DRAFT, result }, phrase === undefined ? null : heard(phrase));
   }
   const { code } = response.error;
   if (code === 'DIVISION_BY_ZERO') {
@@ -295,7 +388,8 @@ function applyResponse(
       );
     }
   }
-  return reject(state, ERROR_TEXTS[code] ?? UNAVAILABLE);
+  const text = ERROR_TEXTS[code];
+  return text ? reject(state, text) : fail(state, pending);
 }
 
 export function transition(state: CalculatorState, action: CalculatorAction): CalculatorState {
@@ -308,11 +402,21 @@ export function transition(state: CalculatorState, action: CalculatorAction): Ca
       action.pending,
       action.response,
     );
-    return state.queue.reduce<CalculatorState>(transition, settled);
+    // Sin respuesta, lo que seguía al cálculo cambiaría la operación que se debe reintentar.
+    if (settled.failed) return settled;
+    // Con un error no hay resultado que copiar.
+    const queue = action.response?.ok
+      ? state.queue
+      : state.queue.filter(({ type }) => type !== 'copy');
+    return queue.reduce<CalculatorState>(transition, settled);
   }
   // Limpiar no espera: descarta el cálculo en curso.
   if (state.pending && state.pending.intent !== 'preview' && action.type !== 'clear') {
     return { ...state, queue: [...state.queue, action] };
+  }
+  // Reintentar repite la misma petición, con su origen de voz.
+  if (state.failed && controlOf(state.failed) === action.type) {
+    return { ...state, pending: { ...state.failed }, failed: null };
   }
   switch (action.type) {
     case 'clear':
@@ -336,6 +440,12 @@ export function transition(state: CalculatorState, action: CalculatorAction): Ca
     case 'add-vat':
     case 'remove-vat':
       return vat(state, action.type);
+    case 'reuse':
+      return reuse(state, action.entry);
+    case 'dictate':
+      return dictate(state, action.phrase);
+    case 'copy':
+      return copy(state, action.format);
   }
 }
 

@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   CalculationRequest,
   CalculationResponse,
@@ -96,6 +96,19 @@ const breakdownRows = () =>
     amount: row.children[1].textContent,
     highlighted: row.classList.contains('tot'),
   }));
+/** Etiquetas y cifra de cada fila del historial. */
+const historyRows = () =>
+  [...document.querySelectorAll('.hist li:not(.empty)')].map((row) =>
+    [...row.querySelectorAll('.chip, .r')].map((element) => element.textContent),
+  );
+
+beforeEach(() => {
+  sessionStorage.clear();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 // ---------- maqueta: se analiza como texto, sin ejecutar sus scripts ----------
 
@@ -510,6 +523,43 @@ describe('copiar', () => {
     expect(copied).toEqual(['$ 1.190.000', '$ 190.000', '1190000']);
   });
 
+  function recordClipboard() {
+    const copied: string[] = [];
+    stubClipboard(async (text) => {
+      copied.push(text);
+    });
+    return copied;
+  }
+
+  it('Ctrl + C tecleado durante el cálculo copia el resultado, no la cifra anterior', async () => {
+    const copied = recordClipboard();
+    const pending = deferred();
+    renderApp(() => pending.promise);
+    type('2+3=');
+    key('c', { ctrlKey: true });
+    await act(async () => {});
+    expect(copied).toEqual([]);
+
+    await act(async () => pending.settle(basic(5, '2 + 3')));
+    await waitFor(() => expect(copied).toEqual(['$ 5']));
+  });
+
+  it('Ctrl + C tecleado durante un cálculo que falla no copia nada', async () => {
+    const copied = recordClipboard();
+    const pending = deferred();
+    renderApp(() => pending.promise);
+    type('1/0=');
+    key('c', { ctrlKey: true });
+    await act(async () => pending.settle({ ok: false, error: { code: 'DIVISION_BY_ZERO' } }));
+    expect(display()).toBe('No se puede dividir por cero.');
+    expect(copied).toEqual([]);
+
+    // Corregida la operación, se vuelve a copiar.
+    type('5');
+    key('c', { ctrlKey: true });
+    await waitFor(() => expect(copied).toEqual(['$ 5']));
+  });
+
   it('avisa si el navegador no permite copiar', async () => {
     stubClipboard(() => Promise.reject(new Error('denegado')));
     renderApp();
@@ -566,5 +616,279 @@ describe('puerto asíncrono', () => {
     await waitFor(() => expect(message()).toMatch(/no está disponible/i));
     expect(display()).toBe('1.000.000');
     expect(breakdownRows()).toEqual([]);
+  });
+
+  it('deshacer durante el cálculo se aplica después de la respuesta', async () => {
+    const pending = deferred();
+    renderApp(() => pending.promise);
+    type('2+3=');
+    key('z', { ctrlKey: true });
+    await act(async () => pending.settle(basic(5, '2 + 3')));
+    expect(display()).toBe('3');
+    expect(expression()).toBe('2 + 3');
+    expect(message()).toBe('Se deshizo el último paso.');
+    expect(historyRows()).toEqual([['Básica', '$ 5']]);
+  });
+
+  it.each([
+    ['C', () => key('Escape'), '0', ''],
+    ['deshacer', () => key('z', { ctrlKey: true }), '3', '2 + 3'],
+  ])('una vista previa tardía no pisa %s', async (_case, correct, shown, operation) => {
+    const pending = deferred();
+    renderApp(() => pending.promise);
+    type('2+3+');
+    correct();
+    await act(async () => pending.settle(basic(54321)));
+    expect(display()).toBe(shown);
+    expect(expression()).toBe(operation);
+  });
+
+  it('si las vistas previas llegan desordenadas, vale la última pedida', async () => {
+    const sum = deferred();
+    const difference = deferred();
+    renderApp(({ tokens }) => (tokens.at(-1) === '+' ? sum.promise : difference.promise));
+    type('2+3+-');
+    await act(async () => difference.settle(basic(777)));
+    await act(async () => sum.settle(basic(54321)));
+    expect(display()).toBe('777');
+    expect(expression()).toBe('2 + 3 −');
+  });
+
+  it('una frase recibida durante un cálculo se procesa después de él', async () => {
+    const pending = deferred();
+    renderApp((request) => (request.operation === 'add-vat' ? VAT_ADDED : pending.promise));
+    type('2+3=');
+    click('«dos millones más IVA»');
+    await act(async () => pending.settle(basic(5, '2 + 3')));
+    await waitFor(() =>
+      expect(historyRows()).toEqual([
+        ['IVA', 'Voz', '$ 1.190.000'],
+        ['Básica', '$ 5'],
+      ]),
+    );
+    expect(display()).toBe('1.190.000');
+  });
+
+  it('Usar durante un cálculo no lo descarta y deja el valor elegido', async () => {
+    const pending = deferred();
+    renderApp((request) => (request.operation === 'add-vat' ? VAT_ADDED : pending.promise));
+    type('1000000i');
+    await waitFor(() => expect(historyRows()).toHaveLength(1));
+    key('Escape');
+    type('2+3=');
+    click(/^Usar/);
+    await act(async () => pending.settle(basic(5, '2 + 3')));
+    expect(historyRows()).toEqual([
+      ['Básica', '$ 5'],
+      ['IVA', '$ 1.190.000'],
+    ]);
+    expect(display()).toBe('1.190.000');
+    expect(expression()).toBe('1.190.000');
+  });
+});
+
+describe('reintentar tras una falla de comunicación', () => {
+  /** La primera petición, de cualquier tipo, falla; las demás reciben la respuesta. */
+  function renderFailingOnce(response: CalculationResponse) {
+    const requests: CalculationRequest[] = [];
+    renderApp((request) => {
+      requests.push(request);
+      if (requests.length === 1) throw new Error('sin conexión');
+      return response;
+    });
+    return requests;
+  }
+  const failure = () => waitFor(() => expect(message()).toMatch(/no está disponible/i));
+
+  it.each<[string, string, string, string, CalculationResponse, string]>([
+    ['=', '2+3', '=', '2 + 3', basic(5, '2 + 3'), '5'],
+    ['+ IVA', '1000000', 'i', '1.000.000', VAT_ADDED, '1.190.000'],
+    ['− IVA', '1190000', 'I', '1.190.000', VAT_REMOVED, '1.000.000'],
+  ])('%s: indica el control, conserva la operación y la repite', async (...example) => {
+    const [control, keys, shortcut, operation, response, shown] = example;
+    const requests = renderFailingOnce(response);
+    type(keys);
+    key(shortcut);
+    await failure();
+    expect(message()).toContain(control);
+    expect(query('.msg').classList.contains('err')).toBe(true);
+    expect(expression()).toBe(operation);
+    expect(historyRows()).toEqual([]);
+
+    key(shortcut);
+    await waitFor(() => expect(display()).toBe(shown));
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toEqual(requests[0]);
+    expect(historyRows()).toHaveLength(1);
+    expect(message()).toBe('');
+  });
+
+  it('Descuento sobre una operación en curso también se puede repetir', async () => {
+    renderFailingOnce(basic(150));
+    type('100+50D');
+    await failure();
+    expect(message()).toContain('Descuento');
+    expect(expression()).toBe('100 + 50');
+
+    key('D', { shiftKey: true });
+    await waitFor(() =>
+      expect(message()).toBe('Ingresa el % de descuento sobre $ 150 y presiona ='),
+    );
+    expect(expression()).toBe('150 −');
+  });
+
+  it('si falla la vista previa se puede seguir con la operación', async () => {
+    const requests = renderFailingOnce(basic(9, '2 + 3 + 4'));
+    type('2+3+');
+    await failure();
+    expect(expression()).toBe('2 + 3 +');
+    type('4=');
+    await waitFor(() => expect(display()).toBe('9'));
+    expect(requests[1]).toEqual({ operation: 'evaluate', tokens: [2, '+', 3, '+', 4] });
+  });
+
+  it('una operación dictada conserva su origen al reintentar', async () => {
+    const requests = renderFailingOnce(VAT_ADDED);
+    click('«dos millones más IVA»');
+    await failure();
+    expect(message()).toContain('+ IVA');
+    key('i');
+    await waitFor(() => expect(historyRows()).toEqual([['IVA', 'Voz', '$ 1.190.000']]));
+    expect(requests[1]).toEqual({ operation: 'add-vat', tokens: [2000000] });
+  });
+
+  it('un descuento dictado sobre una operación se reintenta como descuento', async () => {
+    interface Recognition {
+      onresult: ((event: object) => void) | null;
+      onend: (() => void) | null;
+    }
+    const started: Recognition[] = [];
+    vi.stubGlobal(
+      'webkitSpeechRecognition',
+      class implements Recognition {
+        onresult: Recognition['onresult'] = null;
+        onend: Recognition['onend'] = null;
+        start() {
+          started.push(this);
+        }
+        stop() {}
+        abort() {}
+      },
+    );
+    const requests = renderFailingOnce(DISCOUNTED);
+    key('d');
+    const transcript = '100 más 50 con 15% de descuento';
+    act(() => {
+      started[0].onresult?.({ results: [Object.assign([{ transcript }], { isFinal: true })] });
+      started[0].onend?.();
+    });
+    await failure();
+    key('=');
+    await waitFor(() => expect(historyRows()).toEqual([['Descuento', 'Voz', '$ 722.500']]));
+    const request = { operation: 'discount', tokens: [100, '+', 50], percent: 15 };
+    expect(requests).toEqual([request, request]);
+  });
+});
+
+describe('diálogos', () => {
+  beforeEach(() => {
+    // jsdom no implementa showModal ni close. El foco y el fondo nativos no se verifican aquí.
+    Object.assign(HTMLDialogElement.prototype, {
+      showModal(this: HTMLDialogElement) {
+        this.setAttribute('open', '');
+      },
+      close(this: HTMLDialogElement) {
+        if (!this.hasAttribute('open')) return;
+        this.removeAttribute('open');
+        this.dispatchEvent(new Event('close'));
+      },
+    });
+  });
+
+  const openDialog = () => document.querySelector<HTMLDialogElement>('dialog[open]');
+  const openShortcuts = () => {
+    key('?', { shiftKey: true });
+    return screen.getByRole<HTMLDialogElement>('dialog', { name: 'Atajos de teclado' });
+  };
+
+  /** Como el navegador: la tecla llega a la página y luego Esc cancela el diálogo modal. */
+  function pressEscape(dialog: HTMLDialogElement) {
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    act(() => {
+      if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+    });
+  }
+
+  it('Atajos abre la tabla de la maqueta', () => {
+    const source = /const ATAJOS=(\[\[.*?\]\]);/.exec(MOCKUP_HTML)?.[1] ?? '[]';
+    const shortcuts: [string, string][] = JSON.parse(source.replaceAll("'", '"'));
+    expect(shortcuts).toHaveLength(15);
+
+    renderApp();
+    expect(openDialog()).toBeNull();
+    click('Atajos');
+    const dialog = screen.getByRole('dialog', { name: 'Atajos de teclado' });
+    expect(outline(dialog.querySelector('.dh'))).toEqual(
+      outline(mockup.querySelector('#dAtajos .dh')),
+    );
+
+    const cells = [...(dialog.querySelector('.db > .kb')?.children ?? [])];
+    expect(cells.map((cell) => cell.textContent)).toEqual(shortcuts.flat());
+    const keys = cells.map((cell) => [...cell.querySelectorAll('kbd')].map((k) => k.textContent));
+    expect(keys.filter((_, index) => index % 2 === 1)).toEqual(
+      shortcuts.map(([, combination]) => combination.split(' o ')),
+    );
+  });
+
+  it.each<[string, (dialog: HTMLDialogElement) => void]>([
+    ['Esc', pressEscape],
+    ['la X', (dialog) => fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar' }))],
+    ['un clic fuera', (dialog) => fireEvent.click(dialog)],
+  ])('? lo abre y %s lo cierra, sin tocar la operación', (_case, close) => {
+    renderApp();
+    type('12');
+    const dialog = openShortcuts();
+    key('5');
+    fireEvent.click(within(dialog).getByText('Calcular'));
+    expect(openDialog()).toBe(dialog);
+
+    close(dialog);
+    expect(openDialog()).toBeNull();
+    expect(display()).toBe('12');
+
+    // Cerrado, el teclado vuelve a la calculadora y ? lo abre otra vez.
+    key('5');
+    expect(display()).toBe('125');
+    openShortcuts();
+  });
+
+  it('Notas v1 abre las notas de la maqueta en su primera pestaña', () => {
+    renderApp();
+    const open = () => {
+      click('Notas v1');
+      return within(screen.getByRole('dialog', { name: 'Notas de la maqueta v1' }));
+    };
+    const tabs = (dialog: ReturnType<typeof open>) =>
+      dialog
+        .getAllByRole('tab')
+        .map((tab) => [tab.textContent, tab.getAttribute('aria-selected')]);
+
+    let dialog = open();
+    expect(tabs(dialog)).toEqual([
+      ['Alcance y fuentes', 'true'],
+      ['Supuestos y preguntas', 'false'],
+      ['Registro de ajustes', 'false'],
+    ]);
+    dialog.getByRole('heading', { name: 'Fuera de alcance' });
+
+    fireEvent.click(dialog.getByRole('tab', { name: 'Supuestos y preguntas' }));
+    expect(tabs(dialog)[1]).toEqual(['Supuestos y preguntas', 'true']);
+    dialog.getByRole('heading', { name: 'Supuestos que usa la v1' });
+    expect(dialog.queryByRole('heading', { name: 'Fuera de alcance' })).toBeNull();
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Cerrar' }));
+    expect(openDialog()).toBeNull();
+    dialog = open();
+    expect(tabs(dialog)[0]).toEqual(['Alcance y fuentes', 'true']);
   });
 });

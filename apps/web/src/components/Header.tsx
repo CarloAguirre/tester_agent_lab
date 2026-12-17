@@ -4,9 +4,16 @@ import { Icon } from './Icons';
 interface HeaderProps {
   reading: boolean;
   onToggleReading: () => void;
+  onShowShortcuts: () => void;
+  onShowNotes: () => void;
 }
 
-export function Header({ reading, onToggleReading }: HeaderProps) {
+export function Header({
+  reading,
+  onToggleReading,
+  onShowShortcuts,
+  onShowNotes,
+}: HeaderProps) {
   return (
     <header>
       <img src={logo} alt="Kabeli" />
@@ -26,11 +33,21 @@ export function Header({ reading, onToggleReading }: HeaderProps) {
           <span className="lbl">Leer resultado</span>
           <span className="sw" aria-hidden="true" />
         </button>
-        <button type="button" className="ghost" title="Atajos de teclado (tecla ?)">
+        <button
+          type="button"
+          className="ghost"
+          title="Atajos de teclado (tecla ?)"
+          onClick={onShowShortcuts}
+        >
           <Icon name="kbd" />
           <span className="lbl">Atajos</span>
         </button>
-        <button type="button" className="ghost" title="Notas de la maqueta">
+        <button
+          type="button"
+          className="ghost"
+          title="Notas de la maqueta"
+          onClick={onShowNotes}
+        >
           <Icon name="note" />
           <span className="lbl">Notas v1</span>
         </button>
