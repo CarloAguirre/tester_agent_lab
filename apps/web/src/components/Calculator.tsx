@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useCalculator } from '../hooks/useCalculator';
 import { useKeyboard } from '../hooks/useKeyboard';
-import type { CalculationPort } from '../services/calculationPort';
-import type { CalculatorAction, Message } from '../state/calculator';
+import type { CalculatorAction, CalculatorView, Message } from '../state/calculator';
 import { Breakdown } from './Breakdown';
 import { Icon, type IconName } from './Icons';
 import { Keypad } from './Keypad';
@@ -22,12 +20,12 @@ interface Flash {
 }
 
 interface CalculatorProps {
-  port?: CalculationPort;
-  onNotice: (text: string) => void;
+  view: CalculatorView;
+  dispatch: (action: CalculatorAction) => void;
+  onCopy: (text: string) => void;
 }
 
-export function Calculator({ port, onNotice }: CalculatorProps) {
-  const { view, dispatch } = useCalculator(port);
+export function Calculator({ view, dispatch, onCopy }: CalculatorProps) {
   const { message, result, hasError, copyText, copyPlainText, discountSelected } = view;
   const [flash, setFlash] = useState<Flash | null>(null);
 
@@ -43,24 +41,6 @@ export function Calculator({ port, onNotice }: CalculatorProps) {
     setFlash({ action: { type }, duration: VAT_FLASH_MS });
   }, [result]);
 
-  const copy = useCallback(
-    async (text: string) => {
-      try {
-        await navigator.clipboard.writeText(text);
-        onNotice(`Copiado: ${text}`);
-      } catch {
-        dispatch({
-          type: 'notify',
-          message: {
-            text: 'No se pudo copiar. Selecciona el número y usa Ctrl + C.',
-            tone: 'err',
-          },
-        });
-      }
-    },
-    [dispatch, onNotice],
-  );
-
   const handleKeyAction = useCallback(
     (action: CalculatorAction) => {
       setFlash({ action, duration: KEY_FLASH_MS });
@@ -70,9 +50,9 @@ export function Calculator({ port, onNotice }: CalculatorProps) {
   );
   const handleKeyCopy = useCallback(
     (format: 'clp' | 'plain') => {
-      if (!hasError) void copy(format === 'plain' ? copyPlainText : copyText);
+      if (!hasError) onCopy(format === 'plain' ? copyPlainText : copyText);
     },
-    [copy, copyPlainText, copyText, hasError],
+    [copyPlainText, copyText, hasError, onCopy],
   );
   useKeyboard({ onAction: handleKeyAction, onCopy: handleKeyCopy });
 
@@ -114,7 +94,7 @@ export function Calculator({ port, onNotice }: CalculatorProps) {
           type="button"
           className="btn pri"
           disabled={hasError}
-          onClick={() => void copy(copyText)}
+          onClick={() => onCopy(copyText)}
         >
           <Icon name="copy" />
           <span>Copiar {copyText}</span>
@@ -124,14 +104,14 @@ export function Calculator({ port, onNotice }: CalculatorProps) {
           className="btn sec"
           title="Copiar como número plano, sin símbolo ni puntos"
           disabled={hasError}
-          onClick={() => void copy(copyPlainText)}
+          onClick={() => onCopy(copyPlainText)}
         >
           <span>{copyPlainText}</span>
           <small>plano</small>
         </button>
       </div>
 
-      <Breakdown result={result} onCopy={(text) => void copy(text)} />
+      <Breakdown result={result} onCopy={onCopy} />
 
       <div className="iva" role="group" aria-label="Atajos de IVA y descuento">
         <button

@@ -4,11 +4,35 @@ import { Header } from './components/Header';
 import { HistoryPanel } from './components/HistoryPanel';
 import { IconSprite } from './components/Icons';
 import { Toast, type Notice } from './components/Toast';
+import { useCalculator } from './hooks/useCalculator';
+import { copyToClipboard } from './lib/clipboard';
 import type { CalculationPort } from './services/calculationPort';
 
 export default function App({ calculationPort }: { calculationPort?: CalculationPort }) {
+  const { view, history, newEntryId, dispatch } = useCalculator(calculationPort);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const showNotice = useCallback((text: string) => setNotice({ text }), []);
+
+  const copy = useCallback(
+    async (text: string) => {
+      if (await copyToClipboard(text)) {
+        setNotice({ text: `Copiado: ${text}` });
+        return;
+      }
+      dispatch({
+        type: 'notify',
+        message: {
+          text: 'No se pudo copiar. Selecciona el número y usa Ctrl + C.',
+          tone: 'err',
+        },
+      });
+    },
+    [dispatch],
+  );
+
+  const clearHistory = () => {
+    dispatch({ type: 'clear-history' });
+    setNotice({ text: 'Historial borrado' });
+  };
 
   return (
     <>
@@ -18,8 +42,14 @@ export default function App({ calculationPort }: { calculationPort?: Calculation
         <h1>
           Calcula, agrega o quita IVA <strong>y copia el resultado.</strong>
         </h1>
-        <Calculator port={calculationPort} onNotice={showNotice} />
-        <HistoryPanel />
+        <Calculator view={view} dispatch={dispatch} onCopy={copy} />
+        <HistoryPanel
+          entries={history}
+          newEntryId={newEntryId}
+          onReuse={(entry) => dispatch({ type: 'reuse', entry })}
+          onCopy={copy}
+          onClear={clearHistory}
+        />
         <p className="mk">
           Maqueta v1 para validar con Administración y Finanzas. Los montos son de ejemplo.
         </p>
