@@ -11,6 +11,7 @@ import {
   type NumberToken,
   type Operator,
 } from '@test-app/contracts';
+import type { PhraseCommand } from '../voice/parsePhrase';
 import { formatDecimal, formatPesos, formatResult } from './format';
 
 /** RN-18 */
@@ -30,13 +31,21 @@ export type UserAction =
   | { type: 'clear' }
   | { type: 'undo' }
   /** Lleva al visor un resultado del historial. `hora` es la de su registro: "17:26". */
-  | { type: 'reuse'; valor: DecimalText; hora: string };
+  | { type: 'reuse'; valor: DecimalText; hora: string }
+  /** Reemplaza la entrada por lo que pide una frase dictada. */
+  | { type: 'phrase'; phrase: string; command: PhraseCommand };
 
 type ResolvedAction = { type: 'resolved'; id: number; outcome: CalculationOutcome };
 
-export type CalculatorAction = UserAction | ResolvedAction | { type: 'copyFailed' };
+export type CalculatorAction =
+  | UserAction
+  | ResolvedAction
+  | { type: 'copyFailed' }
+  | { type: 'notify'; message: Message }
+  /** La escucha terminó sin una frase: se retira su aviso, pero no uno posterior. */
+  | { type: 'listeningEnded' };
 
-export type Message = { tone: 'error' | 'info' | 'success'; text: string };
+export type Message = { tone: 'error' | 'info' | 'success' | 'voice'; text: string };
 
 /** Número en edición, con coma decimal y tal como se escribió: "1,50". */
 type Draft = { text: string; origen: NumberToken['origen'] };
@@ -64,6 +73,8 @@ type PendingCalculation = {
    */
   purpose: 'parcial' | 'resultado' | 'descuento';
   request: CalculationRequest;
+  /** Frase dictada que originó el cálculo; `null` si se ingresó a mano. */
+  phrase: string | null;
 };
 
 export type CalculatorState = Entry & {
@@ -99,8 +110,12 @@ export function reducer(state: CalculatorState, action: CalculatorAction): Calcu
   if (action.type === 'copyFailed') {
     return reject(state, 'No se pudo copiar. Selecciona el número y usa Ctrl + C.');
   }
+  if (action.type === 'notify') return { ...state, message: action.message };
+  if (action.type === 'listeningEnded') {
+    return state.message?.tone === 'voice' ? { ...state, message: null } : state;
+  }
   const { calculation } = state;
-  if (calculation && calculation.purpose !== 'parcial' && action.type !== 'clear') {
+  if (calculation &&calculation.purpose !== 'parcial' && action.type !== 'clear') {
     return { ...state, queue: [...state.queue, action] };
   }
   switch (action.type) {
@@ -126,6 +141,8 @@ export function reducer(state: CalculatorState, action: CalculatorAction): Calcu
       return undo(state);
     case 'reuse':
       return reuse(state, action.valor, action.hora);
+    case 'phrase':
+      return enterPhrase(state, action.phrase, action.command);
   }
 }
 
@@ -221,6 +238,40 @@ function reuse(state: CalculatorState, valor: DecimalText, hora: string): Calcul
   };
 }
 
+function enterPhrase(
+  state: CalculatorState,
+  phrase: string,
+  command: PhraseCommand,
+): CalculatorState {
+  const tokens: CalculationToken[] =
+    command.tipo === 'entrada'
+      ? [{ tipo: 'numero', origen: 'ingresado', valor: command.valor }]
+      : command.peticion.tokens;
+  const exceedsLimit = tokens.some(
+    token => token.tipo === 'numero' && token.valor.replace(/\D/g, '').length > MAX_TYPED_DIGITS,
+  );
+  if (exceedsLimit) {
+    return reject(
+      state,
+      calculationErrorMessage({ codigo: 'limite_excedido', limite: 'digitos_ingresados' }),
+    );
+  }
+
+  const last = tokens.at(-1);
+  const entered =
+    last?.tipo === 'numero'
+      ? edit(state, {
+          tokens: tokens.slice(0, -1),
+          draft: { text: last.valor.replace('.', ','), origen: last.origen },
+        })
+      : edit(state, { tokens });
+  return command.tipo === 'entrada'
+    ? { ...entered, message: heard(phrase) }
+    : request(entered, 'resultado', command.peticion.comando, tokens, phrase);
+}
+
+const heard = (phrase: string): Message => ({ tone: 'voice', text: `Escuché: «${phrase}»` });
+
 // --- Cálculo ---
 
 function calculateResult(state: CalculatorState): CalculatorState {
@@ -272,7 +323,7 @@ function askDiscountRate(state: CalculatorState, base: NumberToken): CalculatorS
 
 function resolve(state: CalculatorState, { id, outcome }: ResolvedAction): CalculatorState {
   if (state.calculation?.id !== id) return state;
-  const { purpose } = state.calculation;
+  const { purpose, phrase } = state.calculation;
   // Si falla, las teclas retenidas se descartan: contaban con un resultado que no existe.
   const idle: CalculatorState = { ...state, calculation: null, queue: [] };
 
@@ -307,7 +358,7 @@ function resolve(state: CalculatorState, { id, outcome }: ResolvedAction): Calcu
       return state.queue.reduce<CalculatorState>(
         reducer,
         commit(
-          { ...idle, message: null },
+          { ...idle, message: phrase === null ? null : heard(phrase) },
           {
             ...EMPTY_ENTRY,
             ...shown,
@@ -331,9 +382,10 @@ const request = (
   purpose: PendingCalculation['purpose'],
   comando: CalculationCommand,
   tokens: CalculationToken[],
+  phrase: string | null = null,
 ): CalculatorState => ({
   ...state,
-  calculation: { id: state.nextId, purpose, request: { comando, tokens } },
+  calculation: { id: state.nextId, purpose, request: { comando, tokens }, phrase },
   nextId: state.nextId + 1,
 });
 

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { formatPlain, formatResult } from '../calculator/format';
 import type { CalculatorState, Message, UserAction } from '../calculator/state';
 import { actionId, type CopyFormat } from '../calculator/useKeyboard';
+import type { DictationStatus } from '../voice/useDictation';
 import { Breakdown } from './Breakdown';
 import { Icon, type IconName } from './Icon';
 
@@ -49,6 +50,14 @@ const MESSAGE_STYLES: Readonly<Record<Message['tone'], { className: string; icon
   error: { className: 'msg err', icon: 'alert' },
   success: { className: 'msg ok', icon: 'check' },
   info: { className: 'msg' },
+  voice: { className: 'msg voz', icon: 'mic' },
+};
+
+const MICROPHONE_LABELS: Readonly<Record<DictationStatus, string>> = {
+  ready: 'Dictar operación (tecla D)',
+  listening: 'Detener dictado',
+  denied: 'Dictado no disponible',
+  unsupported: 'Dictado no disponible',
 };
 
 const classes = (...names: Array<string | false | undefined>): string =>
@@ -59,6 +68,8 @@ type Props = {
   dispatch: (action: UserAction) => void;
   flashedKey: string | null;
   flashedVat: string | null;
+  dictationStatus: DictationStatus;
+  onToggleDictation: () => void;
   onCopyResult: (format: CopyFormat) => void;
   onCopy: (text: string) => void;
 };
@@ -68,10 +79,13 @@ export function Calculator({
   dispatch,
   flashedKey,
   flashedVat,
+  dictationStatus,
+  onToggleDictation,
   onCopyResult,
   onCopy,
 }: Props) {
   const { value, result, failed, message } = state;
+  const cannotDictate = dictationStatus === 'denied' || dictationStatus === 'unsupported';
   const messageStyle = MESSAGE_STYLES[message?.tone ?? 'info'];
 
   return (
@@ -79,11 +93,15 @@ export function Calculator({
       <div className="disp">
         <div className="disp-top">
           <button
-            className="mic"
-            aria-label="Dictar operación (tecla D)"
+            className={classes('mic', dictationStatus === 'listening' && 'on')}
+            aria-label={MICROPHONE_LABELS[dictationStatus]}
+            aria-disabled={cannotDictate}
             title="Dictar operación (tecla D)"
+            onClick={onToggleDictation}
           >
-            <Icon name="mic" />
+            <svg className="i">
+              <use href={cannotDictate ? '#micoff' : '#mic'} />
+            </svg>
           </button>
           <div className="expr num" id="expr" aria-label="Operación">
             {state.expression}

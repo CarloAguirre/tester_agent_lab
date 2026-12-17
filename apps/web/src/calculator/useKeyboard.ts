@@ -43,12 +43,22 @@ export type CopyFormat = 'chileno' | 'plano';
 /** RN-17: con texto seleccionado, Ctrl + C es del navegador. */
 const hasSelectedText = (): boolean => Boolean(window.getSelection()?.toString());
 
+type Handlers = {
+  dispatch: (action: UserAction) => void;
+  openShortcuts: () => void;
+  copyResult: (format: CopyFormat) => void;
+  toggleDictation: () => void;
+  toggleReading: () => void;
+};
+
 /** Atiende el teclado físico. Devuelve el `actionId` de la tecla recién presionada. */
-export function useKeyboard(
-  dispatch: (action: UserAction) => void,
-  openShortcuts: () => void,
-  copyResult: (format: CopyFormat) => void,
-): string | null {
+export function useKeyboard({
+  dispatch,
+  openShortcuts,
+  copyResult,
+  toggleDictation,
+  toggleReading,
+}: Handlers): string | null {
   const [flashedKey, flashKey] = useFlash(120);
 
   useEffect(() => {
@@ -70,9 +80,20 @@ export function useKeyboard(
         return;
       }
       if (event.altKey) return;
-      if (key === '?') {
-        openShortcuts();
-        return;
+      switch (key) {
+        case '?':
+          openShortcuts();
+          return;
+        // Mayús + D es Descuento. Mantener la tecla presionada no alterna varias veces.
+        case 'd':
+          event.preventDefault();
+          if (!event.repeat) toggleDictation();
+          return;
+        case 'l':
+        case 'L':
+          event.preventDefault();
+          if (!event.repeat) toggleReading();
+          return;
       }
       // Enter sobre un botón enfocado lo activa, como espera quien navega con teclado.
       const onButton = event.target instanceof Element && event.target.closest('button');
@@ -86,7 +107,7 @@ export function useKeyboard(
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [dispatch, openShortcuts, copyResult, flashKey]);
+  }, [dispatch, openShortcuts, copyResult, toggleDictation, toggleReading, flashKey]);
 
   return flashedKey;
 }

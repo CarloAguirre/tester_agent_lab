@@ -1,7 +1,13 @@
 import { logo } from 'virtual:prototype-assets';
 import { Icon } from './Icon';
 
-export const Header = ({ onOpenShortcuts }: { onOpenShortcuts: () => void }) => (
+type Props = {
+  reading: boolean;
+  onToggleReading: () => void;
+  onOpenShortcuts: () => void;
+};
+
+export const Header = ({ reading, onToggleReading, onOpenShortcuts }: Props) => (
   <header>
     <img src={logo} alt="Kabeli" />
     <div className="prod">
@@ -12,8 +18,9 @@ export const Header = ({ onOpenShortcuts }: { onOpenShortcuts: () => void }) => 
       <button
         className="ghost"
         aria-label="Leer resultado"
-        aria-pressed="false"
+        aria-pressed={reading}
         title="Leer el resultado en voz alta (tecla L)"
+        onClick={onToggleReading}
       >
         <Icon name="vol" />
         <span className="lbl">Leer resultado</span>
