@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import { formatDecimal, formatPesos, formatPlain } from '../calculator/format';
+import { formatPlain, formatResult } from '../calculator/format';
 import type { CalculatorState, Message, UserAction } from '../calculator/state';
-import { actionId } from '../calculator/useKeyboard';
+import { actionId, type CopyFormat } from '../calculator/useKeyboard';
 import { Breakdown } from './Breakdown';
 import { Icon, type IconName } from './Icon';
 
@@ -59,12 +59,20 @@ type Props = {
   dispatch: (action: UserAction) => void;
   flashedKey: string | null;
   flashedVat: string | null;
+  onCopyResult: (format: CopyFormat) => void;
+  onCopy: (text: string) => void;
 };
 
-export function Calculator({ state, dispatch, flashedKey, flashedVat }: Props) {
+export function Calculator({
+  state,
+  dispatch,
+  flashedKey,
+  flashedVat,
+  onCopyResult,
+  onCopy,
+}: Props) {
   const { value, result, failed, message } = state;
   const messageStyle = MESSAGE_STYLES[message?.tone ?? 'info'];
-  const copyText = value.includes('.') ? formatDecimal(value) : formatPesos(value);
 
   return (
     <section className="card calc" aria-label="Calculadora">
@@ -96,21 +104,22 @@ export function Calculator({ state, dispatch, flashedKey, flashedVat }: Props) {
       </div>
 
       <div className="copy">
-        <button className="btn pri" disabled={failed}>
+        <button className="btn pri" disabled={failed} onClick={() => onCopyResult('chileno')}>
           <Icon name="copy" />
-          <span>{`Copiar ${copyText}`}</span>
+          <span>{`Copiar ${formatResult(value)}`}</span>
         </button>
         <button
           className="btn sec"
           disabled={failed}
           title="Copiar como número plano, sin símbolo ni puntos"
+          onClick={() => onCopyResult('plano')}
         >
           <span>{formatPlain(value)}</span>
           <small>plano</small>
         </button>
       </div>
 
-      {result && result.tipo !== 'basica' && <Breakdown result={result} />}
+      {result && result.tipo !== 'basica' && <Breakdown result={result} onCopy={onCopy} />}
 
       <div className="iva" role="group" aria-label="Atajos de IVA y descuento">
         <button

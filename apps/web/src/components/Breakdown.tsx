@@ -38,7 +38,9 @@ function describe(result: DetailedResult): { title: string; rows: Row[] } {
   };
 }
 
-export function Breakdown({ result }: { result: DetailedResult }) {
+type Props = { result: DetailedResult; onCopy: (text: string) => void };
+
+export function Breakdown({ result, onCopy }: Props) {
   const { title, rows } = describe(result);
   return (
     <div className="desg" aria-label="Desglose">
@@ -50,7 +52,12 @@ export function Breakdown({ result }: { result: DetailedResult }) {
         <div key={label} className={highlighted ? 'desg-row tot' : 'desg-row'}>
           <span>{label}</span>
           <span className="v num">{formatAmount(value)}</span>
-          <button className="ic" aria-label={`Copiar ${label}`}>
+          {/* El signo del descuento es de presentación: se copia el monto. */}
+          <button
+            className="ic"
+            aria-label={`Copiar ${label}`}
+            onClick={() => onCopy(formatPesos(value.replace('-', '')))}
+          >
             <Icon name="copy" />
           </button>
         </div>

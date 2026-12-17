@@ -1,13 +1,16 @@
 import type { CalculationPort } from '@test-app/contracts';
 import { useCallback, useRef } from 'react';
-import { useCalculator } from './calculator/useCalculator';
-import { useKeyboard } from './calculator/useKeyboard';
+import { formatPlain, formatResult } from './calculator/format';
+import { useCalculator, useFlash } from './calculator/useCalculator';
+import { useKeyboard, type CopyFormat } from './calculator/useKeyboard';
+import { copyText } from './clipboard/copy';
 import { Calculator } from './components/Calculator';
 import { Header } from './components/Header';
 import { HistoryPanel } from './components/HistoryPanel';
 import { IconSprite } from './components/Icon';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { Toast } from './components/Toast';
+import { useHistory } from './history/useHistory';
 
 const disconnectedPort: CalculationPort = {
   calcular: async () => ({ ok: false, error: { codigo: 'falla_comunicacion' } }),
@@ -23,10 +26,28 @@ const EXAMPLE_PHRASES = [
 ];
 
 export default function App({ port = disconnectedPort }: { port?: CalculationPort }) {
-  const { state, dispatch, flashedVat } = useCalculator(port);
+  const history = useHistory();
+  const { state, dispatch, flashedVat } = useCalculator(port, history.add);
+  const { value, failed } = state;
+  const [toast, showToast] = useFlash(1800);
   const shortcuts = useRef<HTMLDialogElement>(null);
   const openShortcuts = useCallback(() => shortcuts.current?.showModal(), []);
-  const flashedKey = useKeyboard(dispatch, openShortcuts);
+
+  const copy = useCallback(
+    async (text: string) => {
+      if (await copyText(text)) showToast(`Copiado: ${text}`);
+      else dispatch({ type: 'copyFailed' });
+    },
+    [dispatch, showToast],
+  );
+  const copyResult = useCallback(
+    (format: CopyFormat) => {
+      if (failed) return;
+      void copy(format === 'plano' ? formatPlain(value) : formatResult(value));
+    },
+    [copy, failed, value],
+  );
+  const flashedKey = useKeyboard(dispatch, openShortcuts, copyResult);
 
   return (
     <>
@@ -41,8 +62,21 @@ export default function App({ port = disconnectedPort }: { port?: CalculationPor
           dispatch={dispatch}
           flashedKey={flashedKey}
           flashedVat={flashedVat}
+          onCopyResult={copyResult}
+          onCopy={copy}
         />
-        <HistoryPanel />
+        <HistoryPanel
+          entries={history.entries}
+          addedId={history.addedId}
+          onReuse={({ resultado, hora }) =>
+            dispatch({ type: 'reuse', valor: resultado.valor, hora })
+          }
+          onCopy={copy}
+          onClear={() => {
+            history.clear();
+            showToast('Historial borrado');
+          }}
+        />
         <div className="ejs">
           <span>Frases de ejemplo para probar el dictado:</span>
           {EXAMPLE_PHRASES.map(phrase => (
@@ -54,7 +88,7 @@ export default function App({ port = disconnectedPort }: { port?: CalculationPor
           Maqueta v1 para validar con Administración y Finanzas. Los montos son de ejemplo.
         </p>
       </main>
-      <Toast text={null} />
+      <Toast text={toast} />
       <ShortcutsDialog ref={shortcuts} />
     </>
   );

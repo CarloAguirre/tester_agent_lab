@@ -37,10 +37,17 @@ export function actionId(action: UserAction): string {
   }
 }
 
+/** `chileno`: "$ 1.190.000". `plano`: "1190000". */
+export type CopyFormat = 'chileno' | 'plano';
+
+/** RN-17: con texto seleccionado, Ctrl + C es del navegador. */
+const hasSelectedText = (): boolean => Boolean(window.getSelection()?.toString());
+
 /** Atiende el teclado físico. Devuelve el `actionId` de la tecla recién presionada. */
 export function useKeyboard(
   dispatch: (action: UserAction) => void,
   openShortcuts: () => void,
+  copyResult: (format: CopyFormat) => void,
 ): string | null {
   const [flashedKey, flashKey] = useFlash(120);
 
@@ -49,9 +56,17 @@ export function useKeyboard(
       if (document.querySelector('dialog[open]')) return;
       const { key } = event;
       if (event.ctrlKey || event.metaKey) {
-        if (key.toLowerCase() !== 'z') return;
-        event.preventDefault();
-        dispatch({ type: 'undo' });
+        switch (key.toLowerCase()) {
+          case 'z':
+            event.preventDefault();
+            dispatch({ type: 'undo' });
+            return;
+          case 'c':
+            if (!event.shiftKey && hasSelectedText()) return;
+            event.preventDefault();
+            copyResult(event.shiftKey ? 'plano' : 'chileno');
+            return;
+        }
         return;
       }
       if (event.altKey) return;
@@ -71,7 +86,7 @@ export function useKeyboard(
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [dispatch, openShortcuts, flashKey]);
+  }, [dispatch, openShortcuts, copyResult, flashKey]);
 
   return flashedKey;
 }

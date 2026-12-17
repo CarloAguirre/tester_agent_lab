@@ -1,9 +1,16 @@
-import type { CalculationPort } from '@test-app/contracts';
+import type { CalculationPort, CalculationResult } from '@test-app/contracts';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { initialState, reducer } from './state';
 
-/** Conecta el reductor con el puerto: envía cada cálculo pendiente y entrega su respuesta. */
-export function useCalculator(port: CalculationPort) {
+/**
+ * Conecta el reductor con el puerto: envía cada cálculo pendiente y entrega su respuesta.
+ * `onResult` recibe una vez cada resultado confirmado, no los parciales. Debe ser estable:
+ * si cambia, se repite la petición pendiente.
+ */
+export function useCalculator(
+  port: CalculationPort,
+  onResult: (result: CalculationResult) => void,
+) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [flashedVat, flashVat] = useFlash(300);
   const { calculation } = state;
@@ -11,16 +18,18 @@ export function useCalculator(port: CalculationPort) {
   useEffect(() => {
     if (!calculation) return;
     let active = true;
-    const { id, request } = calculation;
+    const { id, purpose, request } = calculation;
     void port.calcular(request).then(outcome => {
       if (!active) return;
       dispatch({ type: 'resolved', id, outcome });
-      if (outcome.ok && request.comando !== 'evaluar') flashVat(request.comando);
+      if (!outcome.ok) return;
+      if (purpose === 'resultado') onResult(outcome.resultado);
+      if (request.comando !== 'evaluar') flashVat(request.comando);
     });
     return () => {
       active = false;
     };
-  }, [calculation, port, flashVat]);
+  }, [calculation, port, onResult, flashVat]);
 
   return { state, dispatch, flashedVat };
 }

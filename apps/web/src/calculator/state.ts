@@ -11,7 +11,7 @@ import {
   type NumberToken,
   type Operator,
 } from '@test-app/contracts';
-import { formatDecimal, formatPesos } from './format';
+import { formatDecimal, formatPesos, formatResult } from './format';
 
 /** RN-18 */
 const MAX_UNDO_STEPS = 60;
@@ -28,11 +28,13 @@ export type UserAction =
   | { type: 'discount' }
   | { type: 'backspace' }
   | { type: 'clear' }
-  | { type: 'undo' };
+  | { type: 'undo' }
+  /** Lleva al visor un resultado del historial. `hora` es la de su registro: "17:26". */
+  | { type: 'reuse'; valor: DecimalText; hora: string };
 
 type ResolvedAction = { type: 'resolved'; id: number; outcome: CalculationOutcome };
 
-export type CalculatorAction = UserAction | ResolvedAction;
+export type CalculatorAction = UserAction | ResolvedAction | { type: 'copyFailed' };
 
 export type Message = { tone: 'error' | 'info' | 'success'; text: string };
 
@@ -94,6 +96,9 @@ export const initialState: CalculatorState = {
 
 export function reducer(state: CalculatorState, action: CalculatorAction): CalculatorState {
   if (action.type === 'resolved') return resolve(state, action);
+  if (action.type === 'copyFailed') {
+    return reject(state, 'No se pudo copiar. Selecciona el número y usa Ctrl + C.');
+  }
   const { calculation } = state;
   if (calculation && calculation.purpose !== 'parcial' && action.type !== 'clear') {
     return { ...state, queue: [...state.queue, action] };
@@ -119,6 +124,8 @@ export function reducer(state: CalculatorState, action: CalculatorAction): Calcu
       return clear(state);
     case 'undo':
       return undo(state);
+    case 'reuse':
+      return reuse(state, action.valor, action.hora);
   }
 }
 
@@ -194,8 +201,24 @@ function undo(state: CalculatorState): CalculatorState {
     calculation: null,
     message: { tone: 'success', text: 'Se deshizo el último paso.' },
   };
-  // Al guardar el paso, su resultado parcial pudo no haber llegado.
-  return previous.result || previous.failed ? restored : refresh(restored);
+  // Al guardar el paso, su resultado parcial pudo no haber llegado. Con un número en edición no hay.
+  return previous.result || previous.failed || previous.draft ? restored : refresh(restored);
+}
+
+/** La cifra queda como número en edición, con todos sus decimales aunque el visor muestre dos. */
+function reuse(state: CalculatorState, valor: DecimalText, hora: string): CalculatorState {
+  return {
+    ...commit(state, {
+      ...EMPTY_ENTRY,
+      draft: { text: valor.replace('.', ','), origen: 'resultado' },
+      value: valor,
+      display: formatDecimal(valor),
+    }),
+    message: {
+      tone: 'success',
+      text: `Usando ${formatResult(valor)} del historial de las ${hora}.`,
+    },
+  };
 }
 
 // --- Cálculo ---

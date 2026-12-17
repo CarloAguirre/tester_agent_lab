@@ -5,6 +5,10 @@ import type { DecimalText } from '@test-app/contracts';
 /** "$ 1.190.000", redondeado al peso. */
 export const formatPesos = (value: DecimalText): string => `$ ${formatDecimal(value, 0)}`;
 
+/** RN-10. "$ 1.190.000" si es entero; con decimales va sin símbolo, como en la maqueta: "333.333,33". */
+export const formatResult = (value: DecimalText): string =>
+  value.includes('.') ? formatDecimal(value) : formatPesos(value);
+
 /** "333333,33": sin símbolo ni separador de miles. */
 export const formatPlain = (value: DecimalText): string => round(value, 2).replace('.', ',');
 
