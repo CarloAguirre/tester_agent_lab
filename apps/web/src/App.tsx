@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CalculationResult, IvaBreakdown } from '@test-app/contracts';
 import type { CalculationPort } from './calculator/calculationPort';
 import { useCalculator } from './calculator/useCalculator';
 import { padAction, useKeyboard, type KeyCommand, type PadKey } from './calculator/useKeyboard';
+import { copyText } from './clipboard';
 import { Breakdown } from './components/Breakdown';
 import { CommercialActions } from './components/CommercialActions';
 import { CopyButtons } from './components/CopyButtons';
@@ -48,26 +49,66 @@ function useTransient<T>(duration: number) {
   return [active, trigger] as const;
 }
 
-/** k-Calc (KC.003): página única que abre directo en la calculadora (RN-16). */
+/** Duración del aviso de abajo (wireflow: 1,8 s). */
+const TOAST_MS = 1800;
+
+/** k-Calc (KC.003, KC.004): página única que abre directo en la calculadora (RN-16). */
 export default function App({ port }: { port: CalculationPort }) {
-  const { view, dispatch } = useCalculator(port);
+  const { view, history, fresh, dispatch } = useCalculator(port);
   const shortcuts = useRef<HTMLDialogElement>(null);
   const notes = useRef<HTMLDialogElement>(null);
   const [flashingKeys, flashKey] = useTransient<PadKey>(120);
   const [flashingIva, flashIva] = useTransient<IvaBreakdown['operacion']>(300);
   const flashedResults = useRef(new WeakSet<CalculationResult>());
+  const [toastText, setToastText] = useState('');
+  const [toastShown, showToastFor] = useTransient<'toast'>(TOAST_MS);
 
   const openShortcuts = useCallback(() => shortcuts.current?.showModal(), []);
   const openNotes = useCallback(() => notes.current?.showModal(), []);
+
+  /** Cada aviso nuevo reemplaza al anterior y reinicia su plazo. */
+  const notify = useCallback(
+    (text: string) => {
+      setToastText(text);
+      showToastFor('toast');
+    },
+    [showToastFor],
+  );
+
+  /** CU-06: el aviso repite lo copiado; si el navegador no deja, lo explica el display. */
+  const copy = useCallback(
+    async (text: string) => {
+      if (await copyText(text)) notify(`Copiado: ${text}`);
+      else dispatch({ type: 'copyFailed' });
+    },
+    [dispatch, notify],
+  );
+
+  const clearHistory = useCallback(() => {
+    dispatch({ type: 'clearHistory' });
+    notify('Historial borrado');
+  }, [dispatch, notify]);
+
+  // Ctrl + C copia lo que está a la vista en el último commit.
+  const copyValues = useRef(view.copy);
+  useLayoutEffect(() => {
+    copyValues.current = view.copy;
+  }, [view.copy]);
 
   useKeyboard(
     useCallback(
       (command: KeyCommand) => {
         if (command.kind === 'shortcuts') return openShortcuts();
+        if (command.kind === 'copy') {
+          const { enabled, formatted, plain } = copyValues.current;
+          // RN-08: con un error en el display no hay nada que copiar.
+          if (enabled) void copy(command.plain ? plain : formatted);
+          return;
+        }
         if (command.pad) flashKey(command.pad);
         dispatch(command.action);
       },
-      [dispatch, flashKey, openShortcuts],
+      [copy, dispatch, flashKey, openShortcuts],
     ),
   );
 
@@ -94,16 +135,22 @@ export default function App({ port }: { port: CalculationPort }) {
             isError={view.displayIsError}
             message={view.message}
           />
-          <CopyButtons copy={view.copy} />
-          <Breakdown breakdown={view.breakdown} />
+          <CopyButtons copy={view.copy} onCopy={text => void copy(text)} />
+          <Breakdown breakdown={view.breakdown} onCopy={text => void copy(text)} />
           <CommercialActions discountActive={view.discountActive} flashing={flashingIva} onAction={dispatch} />
           <Keypad flashing={flashingKeys} onKey={key => dispatch(padAction(key))} />
         </section>
-        <HistoryPanel />
+        <HistoryPanel
+          entries={history}
+          fresh={fresh}
+          onUse={id => dispatch({ type: 'use', id })}
+          onCopy={text => void copy(text)}
+          onClear={clearHistory}
+        />
         <VoiceExamples />
         <p className="mk">Maqueta v1 para validar con Administración y Finanzas. Los montos son de ejemplo.</p>
       </main>
-      <Toast />
+      <Toast text={toastText} visible={toastShown.has('toast')} />
       <ShortcutsDialog dialogRef={shortcuts} />
       <NotesDialog dialogRef={notes} />
     </>

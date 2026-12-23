@@ -1,8 +1,13 @@
 import type { BreakdownView } from '../calculator/state';
 import { Icon } from './Icons';
 
-/** Desglose de IVA o descuento (P-02), bajo los botones de copia. */
-export function Breakdown({ breakdown }: { breakdown: BreakdownView | null }) {
+interface BreakdownProps {
+  breakdown: BreakdownView | null;
+  onCopy: (text: string) => void;
+}
+
+/** Desglose de IVA o descuento (P-02), bajo los botones de copia; cada cifra se copia (CU-06 A2). */
+export function Breakdown({ breakdown, onCopy }: BreakdownProps) {
   return (
     <div>
       {breakdown && (
@@ -15,7 +20,7 @@ export function Breakdown({ breakdown }: { breakdown: BreakdownView | null }) {
             <div key={row.label} className={row.highlight ? 'desg-row tot' : 'desg-row'}>
               <span>{row.label}</span>
               <span className="v num">{row.amount}</span>
-              <button className="ic" aria-label={`Copiar ${row.label}`}>
+              <button className="ic" aria-label={`Copiar ${row.label}`} onClick={() => onCopy(row.copy)}>
                 <Icon name="copy" />
               </button>
             </div>

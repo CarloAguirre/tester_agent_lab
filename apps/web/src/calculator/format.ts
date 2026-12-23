@@ -1,4 +1,9 @@
-import { SIMBOLOS_OPERADOR, type CalculationOperator, type DecimalString } from '@test-app/contracts';
+import {
+  SIMBOLOS_OPERADOR,
+  type CalculationOperator,
+  type CalculationResult,
+  type DecimalString,
+} from '@test-app/contracts';
 
 /*
  * Presentación chilena (RN-10) de los números del contrato, que viajan con punto decimal.
@@ -32,6 +37,20 @@ export function formatNumber(value: DecimalString): string {
 export function formatPesos(value: DecimalString): string {
   // + 0 convierte -0 en 0.
   return `$ ${group(Math.round(Number(value)) + 0, 0)}`;
+}
+
+/**
+ * Cifra de un resultado como se rotula y se copia (RN-10): en pesos, salvo un básico con
+ * decimales, que va como cifra. Igual que la maqueta.
+ */
+export function formatAmount(value: DecimalString, tipo: CalculationResult['tipo']): string {
+  return tipo !== 'basica' || !value.includes('.') ? formatPesos(value) : formatNumber(value);
+}
+
+/** Hora HH:MM en 24 h (RN-12), de 00:00 a 23:59. */
+export function formatClock(date: Date): string {
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 /** Número plano: sin símbolo ni separador de miles, coma decimal y hasta 2 decimales. */

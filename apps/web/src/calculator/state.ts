@@ -10,7 +10,7 @@ import {
   type CalculationToken,
   type DecimalString,
 } from '@test-app/contracts';
-import { formatExpression, formatNumber, formatPesos, formatPlain, formatTyped, isOperator } from './format';
+import { formatAmount, formatExpression, formatNumber, formatPesos, formatPlain, formatTyped, isOperator } from './format';
 
 /*
  * Estado puro de la calculadora (KC.003: CU-01 a CU-05 y CU-11, textos de casos-de-uso.md).
@@ -28,10 +28,16 @@ import { formatExpression, formatNumber, formatPesos, formatPlain, formatTyped, 
  *   el dígito siguiente lo continúa.
  * - Como en la maqueta, un mensaje se mantiene hasta el siguiente mensaje, un resultado, C o
  *   Deshacer, y un parcial con división por cero se muestra como 0.
+ *
+ * El historial de la sesión (KC.004: CU-07, CU-08, RN-12) envuelve a la calculadora en
+ * reduceSession: registra cada resultado nuevo que llega del motor, y Deshacer, que restaura
+ * pantallas, no lo toca (RN-18). Decisión: un básico decimal se rotula y se avisa al usarlo con
+ * el formato que se muestra (333.333,33), igual que su copia (contrato, discrepancias).
  */
 
 export type Digit = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9';
 
+/** Lo que hace la persona. */
 export type CalculatorAction =
   | { type: 'digit'; digit: Digit }
   | { type: 'decimal' }
@@ -44,7 +50,15 @@ export type CalculatorAction =
   | { type: 'addIva' }
   | { type: 'removeIva' }
   | { type: 'discount' }
-  | { type: 'response'; request: CalculationRequest; response: CalculationResponse };
+  /** El navegador no dejó copiar (CU-06 A4). */
+  | { type: 'copyFailed' };
+
+/** Lo que responde el motor a la solicitud pendiente. */
+export interface EngineResponse {
+  type: 'response';
+  request: CalculationRequest;
+  response: CalculationResponse;
+}
 
 export type MessageTone = 'info' | 'error' | 'ok';
 
@@ -96,6 +110,7 @@ const TEXT = {
   reviewOperation: 'Revisa la operación o presiona C para empezar de nuevo.',
   undone: 'Se deshizo el último paso.',
   nothingToUndo: 'No hay nada que deshacer.',
+  copyFailed: 'No se pudo copiar. Selecciona el número y usa Ctrl + C.',
 } as const;
 
 const missingNumber = (operator: CalculationOperator) => `Falta un número después de ${SIMBOLOS_OPERADOR[operator]}.`;
@@ -110,7 +125,7 @@ export function pendingRequest(state: CalculatorState): CalculationRequest | nul
   return state.pending?.request ?? null;
 }
 
-export function reduce(state: CalculatorState, action: CalculatorAction): CalculatorState {
+export function reduce(state: CalculatorState, action: CalculatorAction | EngineResponse): CalculatorState {
   switch (action.type) {
     case 'digit':
       return typeDigit(state, action.digit);
@@ -134,6 +149,9 @@ export function reduce(state: CalculatorState, action: CalculatorAction): Calcul
       return requestIva(state, 'quitar_iva');
     case 'discount':
       return startDiscount(state);
+    case 'copyFailed':
+      // Un aviso, no un paso: Deshacer sigue igual.
+      return say(state, TEXT.copyFailed, 'error');
     case 'response':
       return receive(state, action.request, action.response);
   }
@@ -373,6 +391,8 @@ function toDecimal(entry: string): DecimalString {
 export interface BreakdownRow {
   readonly label: string;
   readonly amount: string;
+  /** Lo que copia su ícono: el monto en pesos, sin el signo que muestra (CU-06 A2, maqueta). */
+  readonly copy: string;
   readonly highlight: boolean;
 }
 
@@ -397,8 +417,6 @@ export function view(state: CalculatorState): CalculatorView {
   const { screen } = state;
   const value = shownValue(screen);
   const result = screen.committed?.result ?? null;
-  // Como en la maqueta: IVA, descuento y enteros van en pesos; un decimal básico, como cifra.
-  const pesos = (result !== null && result.tipo !== 'basica') || !value.includes('.');
   return {
     expression: expressionOf(screen),
     display: displayOf(screen),
@@ -406,7 +424,7 @@ export function view(state: CalculatorState): CalculatorView {
     message: state.message ?? (screen.discount ? { text: discountHint(screen.tokens[0]), tone: 'info' } : null),
     discountActive: screen.discount,
     copy: {
-      formatted: pesos ? formatPesos(value) : formatNumber(value),
+      formatted: formatAmount(value, result?.tipo ?? 'basica'),
       plain: formatPlain(value),
       enabled: screen.failure === null,
     },
@@ -418,15 +436,21 @@ export function view(state: CalculatorState): CalculatorView {
 function expressionOf(screen: Screen): string {
   if (screen.failure) return formatExpression(screen.failure.request.tokens);
   if (!screen.committed) return formatExpression(entryTokens(screen));
-  const { request, result } = screen.committed;
+  return `${committedExpression(screen.committed)} =`;
+}
+
+type Committed = NonNullable<Screen['committed']>;
+
+/** La operación de un resultado, sin " =": la del display y la del historial. */
+function committedExpression({ request, result }: Committed): string {
   if (result.tipo === 'iva') {
     const { operacion, neto, total } = result.desglose;
     return operacion === 'agregar'
-      ? `${formatPesos(neto)} ${SIMBOLOS_OPERADOR['+']} IVA ${IVA_PORCENTAJE}% =`
-      : `${formatPesos(total)} ${SIMBOLOS_OPERADOR['-']} IVA ${IVA_PORCENTAJE}% =`;
+      ? `${formatPesos(neto)} ${SIMBOLOS_OPERADOR['+']} IVA ${IVA_PORCENTAJE}%`
+      : `${formatPesos(total)} ${SIMBOLOS_OPERADOR['-']} IVA ${IVA_PORCENTAJE}%`;
   }
   const tokens = request.operacion === 'descuento' ? [...request.tokens, '-', request.porcentaje, '%'] : request.tokens;
-  return `${formatExpression(tokens)} =`;
+  return formatExpression(tokens);
 }
 
 function displayOf(screen: Screen): string {
@@ -442,9 +466,9 @@ function breakdownOf(result: CalculationResult): BreakdownView | null {
     return {
       title: agregar ? 'Agregaste IVA a un monto neto' : 'Quitaste el IVA a un monto total',
       rows: [
-        { label: 'Neto', amount: signedPesos(neto), highlight: !agregar },
-        { label: `IVA ${IVA_PORCENTAJE}%`, amount: signedPesos(iva), highlight: false },
-        { label: 'Total', amount: signedPesos(total), highlight: agregar },
+        row('Neto', neto, !agregar),
+        row(`IVA ${IVA_PORCENTAJE}%`, iva, false),
+        row('Total', total, agregar),
       ],
     };
   }
@@ -454,21 +478,132 @@ function breakdownOf(result: CalculationResult): BreakdownView | null {
     return {
       title: label,
       rows: [
-        { label: 'Monto base', amount: signedPesos(base), highlight: false },
-        { label, amount: signedPesos(negate(descuento)), highlight: false },
-        { label: 'Total con descuento', amount: signedPesos(total), highlight: true },
+        row('Monto base', base, false),
+        row(label, negate(descuento), false),
+        row('Total con descuento', total, true),
       ],
     };
   }
   return null;
 }
 
+function row(label: string, value: DecimalString, highlight: boolean): BreakdownRow {
+  return { label, amount: signedPesos(value), copy: formatPesos(unsigned(value)), highlight };
+}
+
 /** Monto del desglose; un negativo lleva "− " delante del símbolo, como en la maqueta. */
 function signedPesos(value: DecimalString): string {
-  return value.startsWith('-') ? `${SIMBOLOS_OPERADOR['-']} ${formatPesos(value.slice(1))}` : formatPesos(value);
+  return value.startsWith('-') ? `${SIMBOLOS_OPERADOR['-']} ${formatPesos(unsigned(value))}` : formatPesos(value);
+}
+
+function unsigned(value: DecimalString): DecimalString {
+  return value.startsWith('-') ? value.slice(1) : value;
 }
 
 function negate(value: DecimalString): DecimalString {
   if (value === '0') return value;
   return value.startsWith('-') ? value.slice(1) : `-${value}`;
+}
+
+/* ---------- historial de la sesión (KC.004) ---------- */
+
+/** Máximo de cálculos del historial; el siguiente descarta el más antiguo (RN-11). */
+export const MAX_HISTORY = 50;
+
+/** Cálculo registrado (RN-12): el resultado del motor con su id, hora, operación y origen. */
+export type HistoryEntry = CalculationResult & {
+  readonly id: string;
+  /** HH:MM en 24 h. */
+  readonly hora: string;
+  /** La operación como se leyó en el display, sin " =". */
+  readonly operacion: string;
+  readonly voz: boolean;
+  /** La frase dictada; "" si no fue por voz. */
+  readonly frase: string;
+};
+
+/** Id y hora que tendrá el resultado de una respuesta si se registra. */
+export interface EntryStamp {
+  readonly id: string;
+  readonly hora: string;
+}
+
+export interface Session {
+  readonly calculator: CalculatorState;
+  /** El más reciente primero. */
+  readonly history: readonly HistoryEntry[];
+  /** Id de la fila recién registrada, que entra con animación; null al abrir o tras borrar. */
+  readonly fresh: string | null;
+}
+
+export type SessionAction =
+  | CalculatorAction
+  | (EngineResponse & { stamp: EntryStamp })
+  | { type: 'use'; id: string }
+  | { type: 'clearHistory' };
+
+export function startSession(history: readonly HistoryEntry[]): Session {
+  return { calculator: initialState, history, fresh: null };
+}
+
+export function reduceSession(session: Session, action: SessionAction): Session {
+  switch (action.type) {
+    case 'use': {
+      const entry = session.history.find(({ id }) => id === action.id);
+      return entry ? { ...session, calculator: reuse(session.calculator, entry) } : session;
+    }
+    case 'clearHistory':
+      // RN-18: el borrado no es un paso de Deshacer.
+      return { ...session, history: [], fresh: null };
+    default: {
+      const calculator = reduce(session.calculator, action);
+      if (calculator === session.calculator) return session;
+      const committed = calculator.screen.committed;
+      // Solo una respuesta aceptada crea un resultado; Deshacer restaura uno ya registrado.
+      if (action.type !== 'response' || !committed || committed === session.calculator.screen.committed) {
+        return { ...session, calculator };
+      }
+      const entry: HistoryEntry = {
+        ...committed.result,
+        id: action.stamp.id,
+        hora: action.stamp.hora,
+        operacion: committedExpression(committed),
+        voz: false,
+        frase: '',
+      };
+      return { calculator, history: [entry, ...session.history].slice(0, MAX_HISTORY), fresh: entry.id };
+    }
+  }
+}
+
+/** CU-07: el resultado pasa a ser el número en curso, completo y editable. */
+function reuse(state: CalculatorState, entry: HistoryEntry): CalculatorState {
+  const text = `Usando ${formatAmount(entry.resultado, entry.tipo)} del historial de las ${entry.hora}.`;
+  return advance(state, { ...BLANK, current: entry.resultado.replace('.', ',') }, { text, tone: 'ok' });
+}
+
+const KIND_LABEL: Record<CalculationResult['tipo'], string> = { basica: 'Básica', iva: 'IVA', dto: 'Descuento' };
+
+export interface HistoryRow {
+  readonly id: string;
+  readonly kind: CalculationResult['tipo'];
+  readonly label: string;
+  readonly voice: boolean;
+  readonly time: string;
+  /** En IVA agrega " · IVA $ X" (CU-07). */
+  readonly operation: string;
+  /** El resultado como se muestra, se copia y se nombra en Usar. */
+  readonly amount: string;
+}
+
+export function historyRow(entry: HistoryEntry): HistoryRow {
+  return {
+    id: entry.id,
+    kind: entry.tipo,
+    label: KIND_LABEL[entry.tipo],
+    voice: entry.voz,
+    time: entry.hora,
+    operation: entry.tipo === 'iva' ? `${entry.operacion} · IVA ${formatPesos(entry.desglose.iva)}` : entry.operacion,
+    amount: formatAmount(entry.resultado, entry.tipo),
+  };
 }
